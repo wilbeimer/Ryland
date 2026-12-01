@@ -559,18 +559,11 @@ def test_forgot_then_reset_replaces_password(
     again = client.post("/auth/forgot", json={"email": "ada@example.com"})
     assert again.status_code == 200
     assert again.json() == body
-    second_token = _reset_token(capsys.readouterr().out)
-    assert second_token != first_token
-
-    stale = client.post(
-        "/auth/reset",
-        json={"token": first_token, "password": "new-password"},
-    )
-    assert stale.status_code == 400
+    assert "reset-password?token=" not in capsys.readouterr().out
 
     reset = client.post(
         "/auth/reset",
-        json={"token": second_token, "password": "new-password"},
+        json={"token": first_token, "password": "new-password"},
     )
     assert reset.status_code == 200
     assert reset.json()["ok"] is True
@@ -594,7 +587,7 @@ def test_forgot_then_reset_replaces_password(
     assert signed.status_code == 200
     reused = client.post(
         "/auth/reset",
-        json={"token": second_token, "password": "another-password"},
+        json={"token": first_token, "password": "another-password"},
     )
     assert reused.status_code == 400
     assert (
@@ -618,7 +611,7 @@ def test_forgot_then_reset_replaces_password(
     assert user["password"] != "new-password"
     assert stored is not None
     assert stored["used_at"]
-    assert stored["token_hash"] != second_token
+    assert stored["token_hash"] != first_token
 
 
 def test_reset_rejects_expired_token(

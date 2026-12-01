@@ -253,7 +253,7 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 | `POST` | `/auth/resend` | `username`, `password` | `200` sends or logs a new link for an unverified account |
 | `POST` | `/auth/verify` | `token` | `200` `email_verified: true` |
 | `POST` | `/auth/signin` | `username`, `password` | `200` `{token, user, restored}` after the email is confirmed. Within 30 days of deletion this restores the account and sets `restored` to `true`. |
-| `POST` | `/auth/forgot` | `email` | `200` `{"detail": "If an account exists, we sent an email"}` whether or not the address matches. A verified account, including one soft-deleted within 30 days, is sent a one-hour link that includes the username. A new request invalidates older links. |
+| `POST` | `/auth/forgot` | `email` | `200` `{"detail": "If an account exists, we sent an email"}` whether or not the address matches. A verified account, including one soft-deleted within 30 days, is sent a one-hour link that includes the username. A repeat within 60 seconds does not send again. A later request invalidates older links. |
 | `POST` | `/auth/reset` | `token`, `password` | `200` `{"ok": true}`. Password is scrypt-hashed, the token is marked used, and existing sessions are revoked. Sign in afterward to restore a soft-deleted account. |
 | `POST` | `/auth/signout` | | `204` |
 | `GET` | `/auth/me` | | `200` the signed-in user, without the password |

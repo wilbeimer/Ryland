@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials
 
@@ -598,7 +598,7 @@ _FORGOT_PASSWORD_DETAIL = "If an account exists, we sent an email"
 
 
 @app.post("/auth/forgot", response_model=ForgotPasswordOut)
-def forgot_password(body: ForgotPasswordRequest):
+def forgot_password(body: ForgotPasswordRequest, background_tasks: BackgroundTasks):
     user = get_user_by_email(body.email)
     if (
         user is not None
@@ -606,11 +606,14 @@ def forgot_password(body: ForgotPasswordRequest):
         and user.username
         and (user.deleted_at is None or account_within_restore_window(user.deleted_at))
     ):
-        send_password_reset_email(
-            user.email,
-            user.username,
-            password_reset_link(issue_password_reset_token(user.id)),
-        )
+        token = issue_password_reset_token(user.id)
+        if token is not None:
+            background_tasks.add_task(
+                send_password_reset_email,
+                user.email,
+                user.username,
+                password_reset_link(token),
+            )
     return ForgotPasswordOut(detail=_FORGOT_PASSWORD_DETAIL)
 
 

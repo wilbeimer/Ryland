@@ -435,6 +435,26 @@ def replace_verification_token(user_id: UUID, token_hash: str, expires_at: str) 
         )
 
 
+def has_recent_unused_password_reset(user_id: UUID, expires_after: str) -> bool:
+    """True when an unused reset token expires after ``expires_after``.
+
+    Reset tokens expire one hour after they are issued, so this is the
+    timestamp check for the forgot-password cooldown.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM PasswordReset
+            WHERE user_id = ?
+              AND used_at IS NULL
+              AND expires_at > ?
+            """,
+            (str(user_id), expires_after),
+        ).fetchone()
+    return row is not None
+
+
 def replace_password_reset_token(
     user_id: UUID, token_hash: str, expires_at: str
 ) -> None:

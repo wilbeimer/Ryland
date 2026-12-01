@@ -47,8 +47,9 @@ def send_password_reset_email(
 ) -> Literal["sent", "logged"]:
     """Email a password reset link using the same SMTP helper as verification.
 
-    The message includes the account username. When ``SMTP_HOST`` or a From
-    address is unset, or the send fails, the link is printed to the console.
+    The message includes the account username. The link is printed only when
+    SMTP is not configured. A configured server that fails to send is logged
+    without the link.
     """
     host = os.getenv("SMTP_HOST", "").strip()
     sender = os.getenv("SMTP_FROM", "").strip() or os.getenv("SMTP_USER", "").strip()
@@ -74,7 +75,6 @@ def send_password_reset_email(
         _smtp_send(host, _smtp_port(), sender, message)
     except Exception:
         logger.exception("SMTP send failed for %s", to_email)
-        _log_line(log_line)
         return "logged"
     return "sent"
 

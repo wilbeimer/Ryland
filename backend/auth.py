@@ -13,6 +13,7 @@ from backend.db import (
     confirm_verification,
     delete_session_hash,
     get_user_by_session_hash,
+    has_recent_unused_password_reset,
     insert_session,
     replace_password_reset_token,
     replace_verification_token,
@@ -23,6 +24,7 @@ from backend.passwords import hash_password, hash_token
 bearer_scheme = HTTPBearer(auto_error=False)
 _VERIFICATION_TTL = timedelta(hours=24)
 _RESET_TTL = timedelta(hours=1)
+_RESET_COOLDOWN = timedelta(seconds=60)
 _SESSION_TTL = timedelta(days=14)
 
 
@@ -50,9 +52,17 @@ def confirm_email_token(token: str) -> bool:
     return confirm_verification(hash_token(token), datetime.now(UTC).isoformat())
 
 
-def issue_password_reset_token(user_id: UUID) -> str:
+def issue_password_reset_token(user_id: UUID) -> str | None:
+    """Issue a reset token, or return None during the one-minute cooldown.
+
+    A repeat inside that window must not replace the live token or send mail.
+    """
+    now = datetime.now(UTC)
+    expires_after = (now - _RESET_COOLDOWN + _RESET_TTL).isoformat()
+    if has_recent_unused_password_reset(user_id, expires_after):
+        return None
     token = secrets.token_urlsafe(32)
-    expires_at = (datetime.now(UTC) + _RESET_TTL).isoformat()
+    expires_at = (now + _RESET_TTL).isoformat()
     replace_password_reset_token(user_id, hash_token(token), expires_at)
     return token
 
