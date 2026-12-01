@@ -103,6 +103,8 @@ def _ensure_user_columns(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE User ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0"
         )
+    if "deleted_at" not in columns:
+        conn.execute("ALTER TABLE User ADD COLUMN deleted_at TEXT")
     conn.execute("""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_user_username
         ON User(username COLLATE NOCASE)
@@ -161,7 +163,8 @@ def init_db():
                 email TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 password TEXT NOT NULL,
                 username TEXT COLLATE NOCASE,
-                email_verified INTEGER NOT NULL DEFAULT 0
+                email_verified INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS EmailVerification (
@@ -220,6 +223,8 @@ def init_db():
             """)
         _ensure_user_columns(conn)
         _ensure_course_columns(conn)
+    # Accounts past the restore window are removed on startup. No scheduler.
+    purge_expired_accounts()
 
 
 # USERS
@@ -280,8 +285,10 @@ def _replaceable_signup(conn: sqlite3.Connection, row: sqlite3.Row, now: str) ->
 
     A legacy row that never received a token, or one that already owns a
     course, stays in place. Foreign keys are off, so those rows must not be
-    deleted.
+    deleted. A soft-deleted account keeps its username and email reserved.
     """
+    if row["deleted_at"]:
+        return False
     if row["email_verified"]:
         return False
     if not str(row["password"] or "").startswith("scrypt$"):
@@ -323,7 +330,7 @@ def create_account(
     with get_conn() as conn:
         conflicts = conn.execute(
             """
-            SELECT id, username, email, email_verified, password
+            SELECT id, username, email, email_verified, password, deleted_at
             FROM User
             WHERE username = ? COLLATE NOCASE
                OR email = ? COLLATE NOCASE
@@ -371,7 +378,7 @@ def get_user_by_username(username: str) -> User | None:
     with get_conn() as conn:
         row = conn.execute(
             """
-            SELECT id, email, password, username, email_verified
+            SELECT id, email, password, username, email_verified, deleted_at
             FROM User
             WHERE username = ? COLLATE NOCASE
             """,
@@ -457,6 +464,7 @@ def get_user_by_session_hash(token_hash: str) -> User | None:
                 u.password AS password,
                 u.username AS username,
                 u.email_verified AS email_verified,
+                u.deleted_at AS deleted_at,
                 s.expires_at AS expires_at
             FROM Session s
             JOIN User u ON u.id = s.user_id
@@ -465,6 +473,9 @@ def get_user_by_session_hash(token_hash: str) -> User | None:
             (token_hash,),
         ).fetchone()
         if row is None:
+            return None
+        if row["deleted_at"]:
+            conn.execute("DELETE FROM Session WHERE user_id = ?", (row["id"],))
             return None
         if row["expires_at"] <= now:
             conn.execute("DELETE FROM Session WHERE token_hash = ?", (token_hash,))
@@ -482,6 +493,113 @@ def get_user_by_session_hash(token_hash: str) -> User | None:
 def delete_session_hash(token_hash: str) -> None:
     with get_conn() as conn:
         conn.execute("DELETE FROM Session WHERE token_hash = ?", (token_hash,))
+
+
+ACCOUNT_RESTORE_WINDOW = timedelta(days=30)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def account_within_restore_window(
+    deleted_at: datetime, now: datetime | None = None
+) -> bool:
+    moment = _as_utc(now or datetime.now(UTC))
+    return moment < _as_utc(deleted_at) + ACCOUNT_RESTORE_WINDOW
+
+
+def soft_delete_account(user_id: UUID) -> None:
+    """Mark the account deleted and revoke every session. Rows stay put."""
+    deleted_at = datetime.now(UTC).isoformat()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE User
+            SET deleted_at = ?
+            WHERE id = ? AND deleted_at IS NULL
+            """,
+            (deleted_at, str(user_id)),
+        )
+        conn.execute("DELETE FROM Session WHERE user_id = ?", (str(user_id),))
+
+
+def restore_account(user_id: UUID) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE User SET deleted_at = NULL WHERE id = ?",
+            (str(user_id),),
+        )
+
+
+def _hard_delete_user(conn: sqlite3.Connection, user_id: str) -> None:
+    """Delete one user and every row they own. Caller holds the transaction.
+
+    Explicit cleanup, same as course deletion: SQLite foreign keys are off.
+    """
+    conn.execute(
+        """
+        DELETE FROM Quiz
+        WHERE assignment_id IN (
+            SELECT a.id
+            FROM Assignment a
+            JOIN Week w ON a.week_id = w.id
+            JOIN Course c ON w.course_id = c.id
+            WHERE c.user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    conn.execute(
+        """
+        DELETE FROM Assignment
+        WHERE week_id IN (
+            SELECT w.id
+            FROM Week w
+            JOIN Course c ON w.course_id = c.id
+            WHERE c.user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    conn.execute(
+        """
+        DELETE FROM Week
+        WHERE course_id IN (
+            SELECT id FROM Course WHERE user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    conn.execute("DELETE FROM Course WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM EmailVerification WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM Session WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM User WHERE id = ?", (user_id,))
+
+
+def purge_expired_accounts(now: datetime | None = None) -> int:
+    """Hard-delete accounts soft-deleted more than 30 days ago."""
+    moment = _as_utc(now or datetime.now(UTC))
+    cutoff = moment - ACCOUNT_RESTORE_WINDOW
+    with get_conn() as conn:
+        rows = conn.execute("""
+            SELECT id, deleted_at
+            FROM User
+            WHERE deleted_at IS NOT NULL
+            """).fetchall()
+        expired: list[str] = []
+        for row in rows:
+            try:
+                deleted_at = _as_utc(datetime.fromisoformat(row["deleted_at"]))
+            except (TypeError, ValueError):
+                continue
+            if deleted_at <= cutoff:
+                expired.append(row["id"])
+        for user_id in expired:
+            _hard_delete_user(conn, user_id)
+    return len(expired)
 
 
 # COURSES

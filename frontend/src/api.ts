@@ -689,10 +689,15 @@ export async function verifyEmail(token: string): Promise<void> {
   }
 }
 
+export type SignInResult = {
+  user: AuthUser
+  restored: boolean
+}
+
 export async function signIn(
   username: string,
   password: string,
-): Promise<AuthUser> {
+): Promise<SignInResult> {
   const response = await apiFetch(`${API_BASE}/auth/signin`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -705,12 +710,25 @@ export async function signIn(
   if (typeof data !== 'object' || data === null) {
     throw new Error('Failed to sign in (unexpected response)')
   }
-  const record = data as { token?: unknown; user?: unknown }
+  const record = data as { token?: unknown; user?: unknown; restored?: unknown }
   if (typeof record.token !== 'string' || !isAuthUser(record.user)) {
     throw new Error('Failed to sign in (unexpected response)')
   }
   setAuthToken(record.token)
-  return record.user
+  return { user: record.user, restored: record.restored === true }
+}
+
+export async function deleteAccount(password: string): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/auth/account`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  })
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
+  }
+  setAuthToken(null)
+  setStoredActiveJobId(null)
 }
 
 export async function signOut(): Promise<void> {

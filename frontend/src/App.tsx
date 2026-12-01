@@ -129,6 +129,7 @@ export default function App() {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [coursesVersion, setCoursesVersion] = useState(0)
   const [deletedNotice, setDeletedNotice] = useState<string | null>(null)
+  const [restoredNotice, setRestoredNotice] = useState<string | null>(null)
   const userNavigatedRef = useRef(false)
   /** Course id to restore keyboard focus to after leaving detail. */
   const restoreFocusCourseIdRef = useRef<string | null>(null)
@@ -319,27 +320,40 @@ export default function App() {
     setAuthRoute(readAuthRoute())
   }
 
-  function handleSignedIn(user: AuthUser) {
+  function handleSignedIn(user: AuthUser, restored = false) {
     setSession({ status: 'ready', user })
     setState({ status: 'loading' })
     setCoursesVersion((version) => version + 1)
+    setDeletedNotice(null)
+    setRestoredNotice(restored ? 'Your account was restored.' : null)
+    if (restored) {
+      setView({ kind: 'courses' })
+    }
     window.history.pushState({}, '', '/')
     setAuthRoute('app')
   }
 
+  function leaveAccount() {
+    setSession({ status: 'anonymous' })
+    setState({ status: 'loading' })
+    setRestoredNotice(null)
+    window.history.pushState({}, '', '/sign-in')
+    setAuthRoute('sign-in')
+  }
+
   function handleSignOut() {
-    void signOut().finally(() => {
-      setSession({ status: 'anonymous' })
-      setState({ status: 'loading' })
-      window.history.pushState({}, '', '/sign-in')
-      setAuthRoute('sign-in')
-    })
+    void signOut().finally(leaveAccount)
+  }
+
+  function handleAccountDeleted() {
+    leaveAccount()
   }
 
   function handleNavigate(label: NavLabel) {
     if (label === 'Courses') {
       userNavigatedRef.current = true
       setDeletedNotice(null)
+      setRestoredNotice(null)
       if (view.kind === 'course') {
         restoreFocusCourseIdRef.current = view.course.id
       }
@@ -348,16 +362,19 @@ export default function App() {
     } else if (label === 'Calendar') {
       userNavigatedRef.current = true
       setDeletedNotice(null)
+      setRestoredNotice(null)
       writeDetailToUrl({ calendar: true })
       setView({ kind: 'calendar' })
     } else if (label === 'Generate') {
       userNavigatedRef.current = true
       setDeletedNotice(null)
+      setRestoredNotice(null)
       writeDetailToUrl({})
       setView({ kind: 'generate' })
     } else if (label === 'Account') {
       userNavigatedRef.current = true
       setDeletedNotice(null)
+      setRestoredNotice(null)
       writeDetailToUrl({})
       setView({ kind: 'settings' })
     }
@@ -371,6 +388,7 @@ export default function App() {
   function handleSelectCourse(course: Course) {
     userNavigatedRef.current = true
     setDeletedNotice(null)
+    setRestoredNotice(null)
     restoreFocusCourseIdRef.current = course.id
     writeDetailToUrl({ courseId: course.id })
     setView({ kind: 'course', course })
@@ -513,6 +531,11 @@ export default function App() {
       </header>
 
       <main className="home__main">
+        {restoredNotice && (
+          <p className="home__status" role="status">
+            {restoredNotice}
+          </p>
+        )}
         {/* Keep Generate mounted so form fields survive tab switches;
             job polling is owned by useGenerationJob above. */}
         <div hidden={view.kind !== 'generate'}>
@@ -553,6 +576,7 @@ export default function App() {
             onThemeChange={handleThemeChange}
             username={session.user.username}
             onSignOut={handleSignOut}
+            onAccountDeleted={handleAccountDeleted}
           />
         )}
 

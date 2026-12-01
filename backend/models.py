@@ -26,6 +26,7 @@ class User(BaseModel):
     password: SecretStr
     username: str | None = None
     email_verified: bool = False
+    deleted_at: datetime | None = None
 
 
 class UserOut(BaseModel):
@@ -81,6 +82,10 @@ class SignInRequest(BaseModel):
         return stripped
 
 
+class DeleteAccountRequest(BaseModel):
+    password: SecretStr
+
+
 class VerifyEmailRequest(BaseModel):
     token: str
 
@@ -104,6 +109,7 @@ class SignUpOut(BaseModel):
 class SignInOut(BaseModel):
     token: str
     user: UserOut
+    restored: bool = False
 
 
 class VerifyEmailOut(BaseModel):
