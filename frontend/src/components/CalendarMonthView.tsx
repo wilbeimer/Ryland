@@ -68,15 +68,7 @@ function buildMonthCells(
   return cells
 }
 
-function initialCursor(weeks: CalendarWeek[]): { year: number; month: number } {
-  for (const week of weeks) {
-    for (const assignment of week.assignments) {
-      const due = new Date(assignment.due_date)
-      if (!Number.isNaN(due.getTime())) {
-        return { year: due.getFullYear(), month: due.getMonth() }
-      }
-    }
-  }
+function initialCursor(): { year: number; month: number } {
   const now = new Date()
   return { year: now.getFullYear(), month: now.getMonth() }
 }
@@ -85,7 +77,7 @@ export function CalendarMonthView({
   weeks,
   onSelectAssignment,
 }: CalendarMonthViewProps) {
-  const [cursor, setCursor] = useState(() => initialCursor(weeks))
+  const [cursor, setCursor] = useState(() => initialCursor())
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarAssignment[]>()
