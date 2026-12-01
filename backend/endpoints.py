@@ -26,6 +26,7 @@ from backend.auth import (
 )
 from backend.course_dates import DEFAULT_COURSE_COLOR, due_datetime_for_assignment
 from backend.db import (
+    account_within_restore_window,
     add_assignment_to_db,
     add_course_to_db,
     add_quiz_to_db,
@@ -44,6 +45,8 @@ from backend.db import (
     get_week_schedule_context,
     get_weeks,
     init_db,
+    restore_account,
+    soft_delete_account,
     update_course_color,
     update_user_password,
 )
@@ -64,6 +67,7 @@ from backend.models import (
     CalendarWeekOut,
     Course,
     CourseOut,
+    DeleteAccountRequest,
     GenerateAnswersRequest,
     GenerateCourseRequest,
     GenerateJobOut,
@@ -542,8 +546,17 @@ def sign_in(body: SignInRequest):
         raise HTTPException(
             status_code=403, detail="Confirm your email before signing in"
         )
+    restored = False
+    if user.deleted_at is not None:
+        if not account_within_restore_window(user.deleted_at):
+            raise HTTPException(
+                status_code=401,
+                detail="This account can no longer be restored",
+            )
+        restore_account(user.id)
+        restored = True
     token = start_session(user.id)
-    return SignInOut(token=token, user=_user_out(user))
+    return SignInOut(token=token, user=_user_out(user), restored=restored)
 
 
 @app.post("/auth/signout", status_code=204)
@@ -558,6 +571,19 @@ def sign_out(
 @app.get("/auth/me", response_model=UserOut)
 def read_me(user: Annotated[User, Depends(get_current_user)]):
     return _user_out(user)
+
+
+@app.delete("/auth/account", status_code=204)
+def delete_account(
+    user: Annotated[User, Depends(get_current_user)],
+    body: DeleteAccountRequest,
+):
+    password = body.password.get_secret_value()
+    stored = user.password.get_secret_value()
+    if not stored or not verify_password(password, stored):
+        raise HTTPException(status_code=401, detail="Incorrect password")
+    soft_delete_account(user.id)
+    return Response(status_code=204)
 
 
 # COURSES

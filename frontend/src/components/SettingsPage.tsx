@@ -1,10 +1,12 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import { ApiError, deleteAccount } from '../api'
 import {
   persistCalendarView,
   resolveInitialCalendarView,
   type CalendarViewMode,
 } from '../calendarView'
 import type { Theme } from '../theme'
+import { ConfirmDialog } from './ConfirmDialog'
 import './SettingsPage.css'
 
 type SettingsPageProps = {
@@ -12,6 +14,7 @@ type SettingsPageProps = {
   onThemeChange: (theme: Theme) => void
   username?: string
   onSignOut?: () => void
+  onAccountDeleted?: () => void
 }
 
 /**
@@ -24,6 +27,7 @@ export function SettingsPage({
   onThemeChange,
   username,
   onSignOut,
+  onAccountDeleted,
 }: SettingsPageProps) {
   const baseId = useId()
   const nameId = `${baseId}-name`
@@ -36,6 +40,41 @@ export function SettingsPage({
   const [calendarView, setCalendarView] = useState<CalendarViewMode>(() =>
     resolveInitialCalendarView(),
   )
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [password, setPassword] = useState('')
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
+
+  function closeDeleteDialog() {
+    if (deleting) {
+      return
+    }
+    setConfirmOpen(false)
+    setPassword('')
+    setDeleteError(null)
+    queueMicrotask(() => {
+      deleteButtonRef.current?.focus()
+    })
+  }
+
+  async function handleConfirmDelete() {
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await deleteAccount(password)
+      onAccountDeleted?.()
+    } catch (error: unknown) {
+      const message =
+        error instanceof ApiError
+          ? error.detail
+          : error instanceof Error
+            ? error.message
+            : 'Could not delete account'
+      setDeleteError(message)
+      setDeleting(false)
+    }
+  }
 
   function handleCalendarViewChange(next: string) {
     if (next !== 'weeks' && next !== 'month') {
@@ -163,7 +202,40 @@ export function SettingsPage({
         >
           Sign out
         </button>
+        <button
+          ref={deleteButtonRef}
+          type="button"
+          className="settings-page__button settings-page__button--danger"
+          disabled={!onAccountDeleted}
+          onClick={() => {
+            setPassword('')
+            setDeleteError(null)
+            setConfirmOpen(true)
+          }}
+        >
+          Delete account
+        </button>
       </section>
+      {confirmOpen && (
+        <ConfirmDialog
+          title="Delete your account?"
+          message="This deletes your account now. You can restore it by signing in within 30 days. After that, the account and all of its courses are permanently removed."
+          confirmLabel="Delete account"
+          busy={deleting}
+          password={password}
+          onPasswordChange={(value) => {
+            setPassword(value)
+            if (deleteError) {
+              setDeleteError(null)
+            }
+          }}
+          passwordError={deleteError}
+          onCancel={closeDeleteDialog}
+          onConfirm={() => {
+            void handleConfirmDelete()
+          }}
+        />
+      )}
     </div>
   )
 }

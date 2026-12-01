@@ -1,6 +1,7 @@
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -281,3 +282,254 @@ def test_seed_user_requires_dev_flag(tmp_path, monkeypatch):
     assert row["username"] == "test"
     assert row["email_verified"] == 1
     assert str(row["password"]).startswith("scrypt$")
+
+
+def _verified_session(
+    client: TestClient, capsys: pytest.CaptureFixture[str], username: str
+) -> str:
+    created = client.post(
+        "/auth/signup",
+        json={
+            "username": username,
+            "password": "correct-horse",
+            "email": f"{username}@example.com",
+        },
+    )
+    assert created.status_code == 201
+    token = _verification_token(capsys)
+    verified = client.post("/auth/verify", json={"token": token})
+    assert verified.status_code == 200
+    signed = client.post(
+        "/auth/signin",
+        json={"username": username, "password": "correct-horse"},
+    )
+    assert signed.status_code == 200
+    assert signed.json()["restored"] is False
+    return signed.json()["token"]
+
+
+def test_delete_account_soft_deletes_and_sign_in_restores(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+):
+    session = _verified_session(client, capsys, "ada")
+    headers = {"Authorization": f"Bearer {session}"}
+    created = client.post(
+        "/courses",
+        headers=headers,
+        json={"name": "Kept", "description": "Still here"},
+    )
+    assert created.status_code == 201
+    course_id = created.json()["id"]
+
+    wrong = client.request(
+        "DELETE",
+        "/auth/account",
+        headers=headers,
+        json={"password": "wrong-password-1"},
+    )
+    assert wrong.status_code == 401
+    assert client.get("/auth/me", headers=headers).status_code == 200
+
+    deleted = client.request(
+        "DELETE",
+        "/auth/account",
+        headers=headers,
+        json={"password": "correct-horse"},
+    )
+    assert deleted.status_code == 204
+    assert client.get("/auth/me", headers=headers).status_code == 401
+    assert client.get("/courses", headers=headers).status_code == 401
+
+    reserved = client.post(
+        "/auth/signup",
+        json={
+            "username": "ada",
+            "password": "another-password",
+            "email": "other@example.com",
+        },
+    )
+    assert reserved.status_code == 409
+    reserved_email = client.post(
+        "/auth/signup",
+        json={
+            "username": "ada2",
+            "password": "another-password",
+            "email": "ada@example.com",
+        },
+    )
+    assert reserved_email.status_code == 409
+
+    with db.get_conn() as conn:
+        user = conn.execute(
+            "SELECT id, deleted_at FROM User WHERE username = ?",
+            ("ada",),
+        ).fetchone()
+        course = conn.execute(
+            "SELECT id FROM Course WHERE id = ?",
+            (course_id,),
+        ).fetchone()
+        sessions = conn.execute(
+            "SELECT COUNT(*) AS n FROM Session WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()
+    assert user is not None
+    assert user["deleted_at"]
+    assert course is not None
+    assert sessions is not None
+    assert sessions["n"] == 0
+
+    restored = client.post(
+        "/auth/signin",
+        json={"username": "ada", "password": "correct-horse"},
+    )
+    assert restored.status_code == 200
+    body = restored.json()
+    assert body["restored"] is True
+    assert body["user"]["username"] == "ada"
+    new_headers = {"Authorization": f"Bearer {body['token']}"}
+    courses = client.get("/courses", headers=new_headers)
+    assert courses.status_code == 200
+    assert courses.json()[0]["id"] == course_id
+
+    with db.get_conn() as conn:
+        row = conn.execute(
+            "SELECT deleted_at FROM User WHERE username = ?",
+            ("ada",),
+        ).fetchone()
+    assert row is not None
+    assert row["deleted_at"] is None
+
+
+def test_startup_purges_accounts_deleted_more_than_30_days(client: TestClient):
+    now = datetime.now(UTC)
+    expired_id = str(uuid4())
+    recent_id = str(uuid4())
+    expired_course = str(uuid4())
+    recent_course = str(uuid4())
+    week_id = str(uuid4())
+    assignment_id = str(uuid4())
+    quiz_id = str(uuid4())
+    with db.get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO User
+                (id, email, password, username, email_verified, deleted_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            """,
+            (
+                expired_id,
+                "expired@example.com",
+                "password",
+                "expired",
+                (now - timedelta(days=31)).isoformat(),
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO User
+                (id, email, password, username, email_verified, deleted_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            """,
+            (
+                recent_id,
+                "recent@example.com",
+                "password",
+                "recent",
+                (now - timedelta(days=1)).isoformat(),
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO Course (id, user_id, name, description)
+            VALUES (?, ?, ?, ?)
+            """,
+            (expired_course, expired_id, "Old", "Gone"),
+        )
+        conn.execute(
+            """
+            INSERT INTO Course (id, user_id, name, description)
+            VALUES (?, ?, ?, ?)
+            """,
+            (recent_course, recent_id, "New", "Kept"),
+        )
+        conn.execute(
+            """
+            INSERT INTO Week (id, course_id, week_number, description)
+            VALUES (?, ?, ?, ?)
+            """,
+            (week_id, expired_course, 1, "Week"),
+        )
+        conn.execute(
+            """
+            INSERT INTO Assignment
+                (id, week_id, type, name, description, rubric, due_date)
+            VALUES (?, ?, 'quiz', 'Quiz', 'Questions', '{}', ?)
+            """,
+            (assignment_id, week_id, now.isoformat()),
+        )
+        conn.execute(
+            """
+            INSERT INTO Quiz (id, assignment_id, time_limit, questions)
+            VALUES (?, ?, 60, '[]')
+            """,
+            (quiz_id, assignment_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO Session (token_hash, user_id, expires_at)
+            VALUES (?, ?, ?)
+            """,
+            ("expired-session", expired_id, (now + timedelta(days=1)).isoformat()),
+        )
+        conn.execute(
+            """
+            INSERT INTO EmailVerification (token_hash, user_id, expires_at)
+            VALUES (?, ?, ?)
+            """,
+            ("expired-token", expired_id, (now + timedelta(days=1)).isoformat()),
+        )
+
+    init_db()
+
+    with db.get_conn() as conn:
+        expired = conn.execute(
+            "SELECT id FROM User WHERE id = ?",
+            (expired_id,),
+        ).fetchone()
+        recent = conn.execute(
+            "SELECT deleted_at FROM User WHERE id = ?",
+            (recent_id,),
+        ).fetchone()
+        kept = conn.execute(
+            "SELECT id FROM Course WHERE id = ?",
+            (recent_course,),
+        ).fetchone()
+        assert expired is None
+        assert recent is not None
+        assert recent["deleted_at"]
+        assert kept is not None
+        gone = conn.execute(
+            "SELECT COUNT(*) AS n FROM Course WHERE user_id = ?",
+            (expired_id,),
+        ).fetchone()
+        assert gone is not None
+        assert gone["n"] == 0
+        assert conn.execute("SELECT COUNT(*) AS n FROM Week").fetchone()["n"] == 0
+        assert conn.execute("SELECT COUNT(*) AS n FROM Assignment").fetchone()["n"] == 0
+        assert conn.execute("SELECT COUNT(*) AS n FROM Quiz").fetchone()["n"] == 0
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM Session WHERE user_id = ?",
+                (expired_id,),
+            ).fetchone()["n"]
+            == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM EmailVerification WHERE user_id = ?",
+                (expired_id,),
+            ).fetchone()["n"]
+            == 0
+        )
+
+    assert client.get("/auth/me").status_code == 401

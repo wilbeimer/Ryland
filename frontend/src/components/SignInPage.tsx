@@ -3,7 +3,7 @@ import { ApiError, resendVerification, signIn, type AuthUser } from '../api'
 import './AuthPages.css'
 
 type SignInPageProps = {
-  onSignedIn: (user: AuthUser) => void
+  onSignedIn: (user: AuthUser, restored?: boolean) => void
   onSignUp: () => void
 }
 
@@ -25,8 +25,8 @@ export function SignInPage({ onSignedIn, onSignUp }: SignInPageProps) {
     setUnverified(false)
     setSubmitting(true)
     try {
-      const user = await signIn(username.trim(), password)
-      onSignedIn(user)
+      const result = await signIn(username.trim(), password)
+      onSignedIn(result.user, result.restored)
     } catch (caught) {
       const message =
         caught instanceof ApiError

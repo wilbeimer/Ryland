@@ -45,6 +45,7 @@ It is also a place to try agentic planning: one model, a narrow set of tools, an
 - Public quiz responses that omit correct answers
 - Ownership checks so each user only sees their own courses
 - Username and password sign-in, with email used only to confirm the account
+- Account deletion with a 30-day window to restore it by signing in again
 - FastAPI REST API
 - SQLite persistence
 - GitHub Actions CI (Ruff, Black, Pytest)
@@ -86,6 +87,8 @@ The agent and the API share one schema. The agent writes rows through the same d
 A course belongs to a user. A week belongs to a course, and week numbers are unique within that course. An assignment is either `text` or `quiz` and belongs to a week. A quiz belongs to one assignment and stores a time limit plus questions. Correct answers stay in the database. The quiz read endpoint returns the public shape, which leaves them out.
 
 Sign-in uses a username and password. Email is collected at sign-up and is only used to confirm the account. A signed-in request sends `Authorization: Bearer <token>`. The token is an opaque session stored in SQLite.
+
+Deleting an account sets `deleted_at` and revokes every session. The username and email stay reserved, and courses stay in the database. Signing in within 30 days clears `deleted_at` and returns `restored: true`. The next API startup permanently deletes accounts older than that, including their courses, weeks, assignments, and quizzes.
 
 ---
 
@@ -248,9 +251,10 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 | `POST` | `/auth/signup` | `username`, `password`, `email` | `201` account, `email_verified: false`. Sends or logs a confirmation link. An unverified account with an expired link can sign up again. |
 | `POST` | `/auth/resend` | `username`, `password` | `200` sends or logs a new link for an unverified account |
 | `POST` | `/auth/verify` | `token` | `200` `email_verified: true` |
-| `POST` | `/auth/signin` | `username`, `password` | `200` `{token, user}` after the email is confirmed |
+| `POST` | `/auth/signin` | `username`, `password` | `200` `{token, user, restored}` after the email is confirmed. Within 30 days of deletion this restores the account and sets `restored` to `true`. |
 | `POST` | `/auth/signout` | | `204` |
 | `GET` | `/auth/me` | | `200` the signed-in user, without the password |
+| `DELETE` | `/auth/account` | `password` | `204`. Bearer token required. Soft-deletes the account and revokes its sessions. Wrong password is `401`. |
 | `GET` | `/courses` | | `200` list of courses |
 | `POST` | `/courses` | `name`, `description` | `201` `{"id"}` |
 | `POST` | `/courses/generate` | `goal`, `level`, `time_available`, `timezone` | `202` job `{job_id, status}` |
