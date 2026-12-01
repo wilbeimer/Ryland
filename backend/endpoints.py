@@ -20,7 +20,10 @@ from backend.auth import (
     confirm_email_token,
     end_session,
     get_current_user,
+    issue_password_reset_token,
     issue_verification_token,
+    password_reset_link,
+    reset_password_with_token,
     start_session,
     verification_link,
 )
@@ -41,6 +44,7 @@ from backend.db import (
     get_owned_course,
     get_owned_week,
     get_quiz,
+    get_user_by_email,
     get_user_by_username,
     get_week_schedule_context,
     get_weeks,
@@ -59,7 +63,7 @@ from backend.exceptions import (
     InvalidQuizError,
     InvalidWeekError,
 )
-from backend.mail import send_verification_email
+from backend.mail import send_password_reset_email, send_verification_email
 from backend.models import (
     Assignment,
     AssignmentOut,
@@ -68,6 +72,8 @@ from backend.models import (
     Course,
     CourseOut,
     DeleteAccountRequest,
+    ForgotPasswordOut,
+    ForgotPasswordRequest,
     GenerateAnswersRequest,
     GenerateCourseRequest,
     GenerateJobOut,
@@ -78,6 +84,8 @@ from backend.models import (
     RequestAddQuiz,
     RequestAddWeek,
     RequestPatchCourse,
+    ResetPasswordOut,
+    ResetPasswordRequest,
     SignInOut,
     SignInRequest,
     SignUpOut,
@@ -584,6 +592,36 @@ def delete_account(
         raise HTTPException(status_code=401, detail="Incorrect password")
     soft_delete_account(user.id)
     return Response(status_code=204)
+
+
+_FORGOT_PASSWORD_DETAIL = "If an account exists, we sent an email"
+
+
+@app.post("/auth/forgot", response_model=ForgotPasswordOut)
+def forgot_password(body: ForgotPasswordRequest):
+    user = get_user_by_email(body.email)
+    if (
+        user is not None
+        and user.email_verified
+        and user.username
+        and (user.deleted_at is None or account_within_restore_window(user.deleted_at))
+    ):
+        send_password_reset_email(
+            user.email,
+            user.username,
+            password_reset_link(issue_password_reset_token(user.id)),
+        )
+    return ForgotPasswordOut(detail=_FORGOT_PASSWORD_DETAIL)
+
+
+@app.post("/auth/reset", response_model=ResetPasswordOut)
+def reset_password(body: ResetPasswordRequest):
+    if not reset_password_with_token(body.token, body.password.get_secret_value()):
+        raise HTTPException(
+            status_code=400,
+            detail="This reset link is invalid or has expired",
+        )
+    return ResetPasswordOut()
 
 
 # COURSES

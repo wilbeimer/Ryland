@@ -123,6 +123,10 @@
   color: var(--color-status-success);
 }
 
+.auth-page__success + .auth-page__note {
+  margin-top: 16px;
+}
+
 .auth-page__switch {
   margin: 20px 0 0;
   color: var(--color-text-muted);

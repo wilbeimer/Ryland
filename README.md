@@ -45,6 +45,7 @@ It is also a place to try agentic planning: one model, a narrow set of tools, an
 - Public quiz responses that omit correct answers
 - Ownership checks so each user only sees their own courses
 - Username and password sign-in, with email used only to confirm the account
+- Password reset by email, which also sends the username
 - Account deletion with a 30-day window to restore it by signing in again
 - FastAPI REST API
 - SQLite persistence
@@ -157,7 +158,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The home page asks you to sign in. After seeding with `RYLAND_DEV_SEED=1`, use username `test` and password `password`, or create an account. New accounts stay signed out until the verification link is opened (`/verify-email?token=...`). With SMTP unset, that link is printed in the API terminal. If sign-in says the email is not confirmed yet, use Resend verification email on that page. Signing up again with the same username and email works once that link has expired.
+Open `http://localhost:5173`. The home page asks you to sign in. After seeding with `RYLAND_DEV_SEED=1`, use username `test` and password `password`, or create an account. New accounts stay signed out until the verification link is opened (`/verify-email?token=...`). With SMTP unset, that link is printed in the API terminal. If sign-in says the email is not confirmed yet, use Resend verification email on that page. Signing up again with the same username and email works once that link has expired. Forgot password? on the sign-in page asks for an email and, for a verified account, prints or sends a reset link that includes the username.
 
 The `/api` proxy only works on the Vite dev server in this setup: it forwards `/api` to `http://127.0.0.1:8000` so the page can call the API without CORS. A static `dist/` deploy does not get that proxy; set `VITE_API_BASE_URL` to the API origin (for example `http://localhost:8000`) before `npm run build` if you need that path. The browser stores the session token in `localStorage` and sends `Authorization: Bearer`.
 
@@ -182,7 +183,7 @@ Sign-up sends a confirmation link. The account cannot sign in until that link is
 | `SMTP_USER` | SMTP username, often the mailbox address. |
 | `SMTP_PASSWORD` | SMTP password or app password. Never commit this. |
 | `SMTP_FROM` | From address. Falls back to `SMTP_USER`. |
-| `APP_PUBLIC_URL` | Origin used in the link. Default `http://localhost:5173`. |
+| `APP_PUBLIC_URL` | Origin used in verification and password-reset links. Default `http://localhost:5173`. |
 
 `.env` is gitignored. Do not commit real passwords.
 
@@ -252,6 +253,8 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 | `POST` | `/auth/resend` | `username`, `password` | `200` sends or logs a new link for an unverified account |
 | `POST` | `/auth/verify` | `token` | `200` `email_verified: true` |
 | `POST` | `/auth/signin` | `username`, `password` | `200` `{token, user, restored}` after the email is confirmed. Within 30 days of deletion this restores the account and sets `restored` to `true`. |
+| `POST` | `/auth/forgot` | `email` | `200` `{"detail": "If an account exists, we sent an email"}` whether or not the address matches. A verified account, including one soft-deleted within 30 days, is sent a one-hour link that includes the username. A new request invalidates older links. |
+| `POST` | `/auth/reset` | `token`, `password` | `200` `{"ok": true}`. Password is scrypt-hashed, the token is marked used, and existing sessions are revoked. Sign in afterward to restore a soft-deleted account. |
 | `POST` | `/auth/signout` | | `204` |
 | `GET` | `/auth/me` | | `200` the signed-in user, without the password |
 | `DELETE` | `/auth/account` | `password` | `204`. Bearer token required. Soft-deletes the account and revokes its sessions. Wrong password is `401`. |
@@ -276,6 +279,7 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 
 | Status | When |
 | --- | --- |
+| `400` | A verification or password-reset link is invalid, expired, or already used |
 | `401` | A protected route has no session, or the username and password do not match |
 | `403` | The account exists but the email is not confirmed yet |
 | `404` | The course, week, assignment, quiz, or generation job is missing, or it belongs to another user |
@@ -345,15 +349,15 @@ Active development. What works today:
 - A tool-calling agent that fills those tables from a learning goal
 - `POST /courses/generate` to start that agent from a page, plus a status poll
 - A read/write HTTP API scoped to the signed-in user
-- Username/password sign-in and email confirmation over SMTP (or the API console when SMTP is unset)
+- Username/password sign-in, email confirmation, and password reset over SMTP (or the API console when SMTP is unset)
 - CORS for a local Vite origin
 - A TypeScript courses home page that lists courses from the API
-- Sign-in, sign-up, and email verification pages
+- Sign-in, sign-up, email verification, and password reset pages
 - CI for lint, format, backend tests, and the frontend build
 
 Not built yet:
 
-- Password reset, OAuth, and rate limiting
+- OAuth and rate limiting
 - A grading pipeline (`Submission` is modeled in `backend/models.py` and has no table or routes)
 - Course detail / generate / assignment pages beyond the home list
 - Retrieval over external learning resources

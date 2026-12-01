@@ -98,6 +98,47 @@ class VerifyEmailRequest(BaseModel):
         return stripped
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        stripped = value.strip().lower()
+        if not fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", stripped):
+            raise ValueError("email must be a valid email address")
+        return stripped
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: SecretStr
+
+    @field_validator("token")
+    @classmethod
+    def token_present(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped or len(stripped) > 256:
+            raise ValueError("token is invalid")
+        return stripped
+
+    @field_validator("password")
+    @classmethod
+    def password_length(cls, value: SecretStr) -> SecretStr:
+        length = len(value.get_secret_value())
+        if length < 8 or length > 128:
+            raise ValueError("password must be 8 to 128 characters")
+        return value
+
+
+class ForgotPasswordOut(BaseModel):
+    detail: str
+
+
+class ResetPasswordOut(BaseModel):
+    ok: bool = True
+
+
 class SignUpOut(BaseModel):
     id: UUID
     username: str
