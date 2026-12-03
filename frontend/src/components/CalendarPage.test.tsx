@@ -11,6 +11,15 @@ describe('CalendarPage', () => {
   })
 
   it('opens in the stored default calendar view', async () => {
+    const today = new Date()
+    const due = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      4,
+      12,
+      0,
+      0,
+    ).toISOString()
     localStorage.setItem('ryland-calendar-view', 'month')
     mockApi([
       (url) =>
@@ -27,7 +36,7 @@ describe('CalendarPage', () => {
                       name: 'Alg essay',
                       description: 'Write',
                       rubric: {},
-                      due_date: '2026-03-04T23:59:00-05:00',
+                      due_date: due,
                       course_id: 'c1',
                       course_name: 'Algebra',
                       course_color: '#e5446d',
