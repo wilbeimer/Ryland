@@ -11,8 +11,10 @@ import { AssignmentPage } from './components/AssignmentPage'
 import { CalendarPage } from './components/CalendarPage'
 import { CourseCard } from './components/CourseCard'
 import { CoursePage } from './components/CoursePage'
+import { ForgotPasswordPage } from './components/ForgotPasswordPage'
 import { GeneratePage } from './components/GeneratePage'
 import { NavBar, type NavLabel } from './components/NavBar'
+import { ResetPasswordPage } from './components/ResetPasswordPage'
 import { SettingsPage } from './components/SettingsPage'
 import { SignInPage } from './components/SignInPage'
 import { SignUpPage } from './components/SignUpPage'
@@ -71,7 +73,13 @@ function readCalendarFromUrl(): boolean {
   }
 }
 
-type AuthRoute = 'sign-in' | 'sign-up' | 'verify' | 'app'
+type AuthRoute =
+  | 'sign-in'
+  | 'sign-up'
+  | 'verify'
+  | 'forgot'
+  | 'reset'
+  | 'app'
 
 function readAuthRoute(): AuthRoute {
   try {
@@ -84,6 +92,12 @@ function readAuthRoute(): AuthRoute {
     }
     if (path === '/verify-email') {
       return 'verify'
+    }
+    if (path === '/forgot-password') {
+      return 'forgot'
+    }
+    if (path === '/reset-password') {
+      return 'reset'
     }
   } catch {
     return 'app'
@@ -130,6 +144,7 @@ export default function App() {
   const [coursesVersion, setCoursesVersion] = useState(0)
   const [deletedNotice, setDeletedNotice] = useState<string | null>(null)
   const [restoredNotice, setRestoredNotice] = useState<string | null>(null)
+  const [signInNotice, setSignInNotice] = useState<string | null>(null)
   const userNavigatedRef = useRef(false)
   /** Course id to restore keyboard focus to after leaving detail. */
   const restoreFocusCourseIdRef = useRef<string | null>(null)
@@ -161,7 +176,7 @@ export default function App() {
     let cancelled = false
     fetchCurrentUser()
       .then((user) => {
-        if (!cancelled) {
+        if (!cancelled && getAuthToken()) {
           setSession({ status: 'ready', user })
         }
       })
@@ -315,7 +330,10 @@ export default function App() {
     button?.focus()
   }, [view])
 
-  function openAuth(path: '/sign-in' | '/sign-up') {
+  function openAuth(path: '/sign-in' | '/sign-up' | '/forgot-password') {
+    if (path === '/sign-in') {
+      setSignInNotice(null)
+    }
     window.history.pushState({}, '', path)
     setAuthRoute(readAuthRoute())
   }
@@ -325,6 +343,7 @@ export default function App() {
     setState({ status: 'loading' })
     setCoursesVersion((version) => version + 1)
     setDeletedNotice(null)
+    setSignInNotice(null)
     setRestoredNotice(restored ? 'Your account was restored.' : null)
     if (restored) {
       setView({ kind: 'courses' })
@@ -337,6 +356,15 @@ export default function App() {
     setSession({ status: 'anonymous' })
     setState({ status: 'loading' })
     setRestoredNotice(null)
+    setSignInNotice(null)
+    window.history.pushState({}, '', '/sign-in')
+    setAuthRoute('sign-in')
+  }
+
+  function handlePasswordReset() {
+    setAuthToken(null)
+    setSession({ status: 'anonymous' })
+    setSignInNotice('Password updated. Sign in with your new password.')
     window.history.pushState({}, '', '/sign-in')
     setAuthRoute('sign-in')
   }
@@ -477,6 +505,25 @@ export default function App() {
     )
   }
 
+  if (route === 'forgot') {
+    return (
+      <AuthLayout theme={theme} onToggle={handleThemeToggle}>
+        <ForgotPasswordPage onSignIn={() => openAuth('/sign-in')} />
+      </AuthLayout>
+    )
+  }
+
+  if (route === 'reset') {
+    return (
+      <AuthLayout theme={theme} onToggle={handleThemeToggle}>
+        <ResetPasswordPage
+          onReset={handlePasswordReset}
+          onSignIn={() => openAuth('/sign-in')}
+        />
+      </AuthLayout>
+    )
+  }
+
   if (session.status !== 'ready') {
     return (
       <AuthLayout theme={theme} onToggle={handleThemeToggle}>
@@ -488,8 +535,10 @@ export default function App() {
           <SignUpPage onSignIn={() => openAuth('/sign-in')} />
         ) : (
           <SignInPage
+            notice={signInNotice}
             onSignedIn={handleSignedIn}
             onSignUp={() => openAuth('/sign-up')}
+            onForgotPassword={() => openAuth('/forgot-password')}
           />
         )}
       </AuthLayout>

@@ -4,7 +4,13 @@ import { SignInPage } from './SignInPage'
 
 describe('SignInPage', () => {
   it('asks for a username and password', () => {
-    render(<SignInPage onSignedIn={() => {}} onSignUp={() => {}} />)
+    render(
+      <SignInPage
+        onSignedIn={() => {}}
+        onSignUp={() => {}}
+        onForgotPassword={() => {}}
+      />,
+    )
 
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.getByLabelText('Username')).toBeInTheDocument()

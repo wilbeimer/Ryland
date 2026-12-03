@@ -533,3 +533,108 @@ def test_startup_purges_accounts_deleted_more_than_30_days(client: TestClient):
         )
 
     assert client.get("/auth/me").status_code == 401
+
+
+def _reset_token(output: str) -> str:
+    match = re.search(r"/reset-password\?token=([^&\s]+)", output)
+    assert match, output
+    return match.group(1)
+
+
+def test_forgot_then_reset_replaces_password(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+):
+    session = _verified_session(client, capsys, "ada")
+    missing = client.post("/auth/forgot", json={"email": "nobody@example.com"})
+    forgot = client.post("/auth/forgot", json={"email": "Ada@Example.com"})
+    assert missing.status_code == 200
+    assert forgot.status_code == 200
+    body = {"detail": "If an account exists, we sent an email"}
+    assert missing.json() == forgot.json() == body
+    output = capsys.readouterr().out
+    assert output.count("reset-password?token=") == 1
+    assert "(username ada)" in output
+    first_token = _reset_token(output)
+
+    again = client.post("/auth/forgot", json={"email": "ada@example.com"})
+    assert again.status_code == 200
+    assert again.json() == body
+    assert "reset-password?token=" not in capsys.readouterr().out
+
+    reset = client.post(
+        "/auth/reset",
+        json={"token": first_token, "password": "new-password"},
+    )
+    assert reset.status_code == 200
+    assert reset.json()["ok"] is True
+    assert (
+        client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {session}"}
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/auth/signin",
+            json={"username": "ada", "password": "correct-horse"},
+        ).status_code
+        == 401
+    )
+    signed = client.post(
+        "/auth/signin",
+        json={"username": "ada", "password": "new-password"},
+    )
+    assert signed.status_code == 200
+    reused = client.post(
+        "/auth/reset",
+        json={"token": first_token, "password": "another-password"},
+    )
+    assert reused.status_code == 400
+    assert (
+        client.post(
+            "/auth/signin",
+            json={"username": "ada", "password": "new-password"},
+        ).status_code
+        == 200
+    )
+
+    with db.get_conn() as conn:
+        user = conn.execute(
+            "SELECT password FROM User WHERE username = ?",
+            ("ada",),
+        ).fetchone()
+        stored = conn.execute(
+            "SELECT token_hash, used_at FROM PasswordReset"
+        ).fetchone()
+    assert user is not None
+    assert user["password"].startswith("scrypt$")
+    assert user["password"] != "new-password"
+    assert stored is not None
+    assert stored["used_at"]
+    assert stored["token_hash"] != first_token
+
+
+def test_reset_rejects_expired_token(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+):
+    _verified_session(client, capsys, "ada")
+    forgot = client.post("/auth/forgot", json={"email": "ada@example.com"})
+    assert forgot.status_code == 200
+    token = _reset_token(capsys.readouterr().out)
+    with db.get_conn() as conn:
+        conn.execute(
+            "UPDATE PasswordReset SET expires_at = ?",
+            ("2000-01-01T00:00:00+00:00",),
+        )
+    expired = client.post(
+        "/auth/reset",
+        json={"token": token, "password": "new-password"},
+    )
+    assert expired.status_code == 400
+    assert (
+        client.post(
+            "/auth/signin",
+            json={"username": "ada", "password": "correct-horse"},
+        ).status_code
+        == 200
+    )

@@ -9,25 +9,36 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend.db import (
+    apply_password_reset,
     confirm_verification,
     delete_session_hash,
     get_user_by_session_hash,
+    has_recent_unused_password_reset,
     insert_session,
+    replace_password_reset_token,
     replace_verification_token,
 )
 from backend.models import User
-from backend.passwords import hash_token
+from backend.passwords import hash_password, hash_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
 _VERIFICATION_TTL = timedelta(hours=24)
+_RESET_TTL = timedelta(hours=1)
+_RESET_COOLDOWN = timedelta(seconds=60)
 _SESSION_TTL = timedelta(days=14)
 
 
-def verification_link(token: str) -> str:
+def _public_base() -> str:
     base = os.getenv("APP_PUBLIC_URL", "http://localhost:5173").strip().rstrip("/")
-    if not base:
-        base = "http://localhost:5173"
-    return f"{base}/verify-email?{urlencode({'token': token})}"
+    return base or "http://localhost:5173"
+
+
+def verification_link(token: str) -> str:
+    return f"{_public_base()}/verify-email?{urlencode({'token': token})}"
+
+
+def password_reset_link(token: str) -> str:
+    return f"{_public_base()}/reset-password?{urlencode({'token': token})}"
 
 
 def issue_verification_token(user_id: UUID) -> str:
@@ -39,6 +50,29 @@ def issue_verification_token(user_id: UUID) -> str:
 
 def confirm_email_token(token: str) -> bool:
     return confirm_verification(hash_token(token), datetime.now(UTC).isoformat())
+
+
+def issue_password_reset_token(user_id: UUID) -> str | None:
+    """Issue a reset token, or return None during the one-minute cooldown.
+
+    A repeat inside that window must not replace the live token or send mail.
+    """
+    now = datetime.now(UTC)
+    expires_after = (now - _RESET_COOLDOWN + _RESET_TTL).isoformat()
+    if has_recent_unused_password_reset(user_id, expires_after):
+        return None
+    token = secrets.token_urlsafe(32)
+    expires_at = (now + _RESET_TTL).isoformat()
+    replace_password_reset_token(user_id, hash_token(token), expires_at)
+    return token
+
+
+def reset_password_with_token(token: str, password: str) -> bool:
+    return apply_password_reset(
+        hash_token(token),
+        hash_password(password),
+        datetime.now(UTC).isoformat(),
+    )
 
 
 def start_session(user_id: UUID) -> str:

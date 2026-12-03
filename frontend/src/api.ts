@@ -678,6 +678,41 @@ export async function resendVerification(
   }
 }
 
+export async function requestPasswordReset(email: string): Promise<string> {
+  const response = await apiFetch(`${API_BASE}/auth/forgot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  })
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
+  }
+  const data: unknown = await response.json()
+  if (typeof data !== 'object' || data === null) {
+    throw new Error('Failed to request a reset (unexpected response)')
+  }
+  const detail = (data as { detail?: unknown }).detail
+  if (typeof detail !== 'string' || !detail.trim()) {
+    throw new Error('Failed to request a reset (unexpected response)')
+  }
+  return detail
+}
+
+export async function resetPassword(
+  token: string,
+  password: string,
+): Promise<void> {
+  const response = await apiFetch(`${API_BASE}/auth/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, password }),
+  })
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
+  }
+  setAuthToken(null)
+}
+
 export async function verifyEmail(token: string): Promise<void> {
   const response = await apiFetch(`${API_BASE}/auth/verify`, {
     method: 'POST',

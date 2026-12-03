@@ -5,9 +5,16 @@ import './AuthPages.css'
 type SignInPageProps = {
   onSignedIn: (user: AuthUser, restored?: boolean) => void
   onSignUp: () => void
+  onForgotPassword: () => void
+  notice?: string | null
 }
 
-export function SignInPage({ onSignedIn, onSignUp }: SignInPageProps) {
+export function SignInPage({
+  onSignedIn,
+  onSignUp,
+  onForgotPassword,
+  notice: initialNotice = null,
+}: SignInPageProps) {
   const baseId = useId()
   const usernameId = `${baseId}-username`
   const passwordId = `${baseId}-password`
@@ -15,7 +22,7 @@ export function SignInPage({ onSignedIn, onSignUp }: SignInPageProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [unverified, setUnverified] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(initialNotice)
   const [submitting, setSubmitting] = useState(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -127,6 +134,15 @@ export function SignInPage({ onSignedIn, onSignUp }: SignInPageProps) {
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+      <p className="auth-page__switch">
+        <button
+          type="button"
+          className="auth-page__link"
+          onClick={onForgotPassword}
+        >
+          Forgot password?
+        </button>
+      </p>
       <p className="auth-page__switch">
         Need an account?{' '}
         <button type="button" className="auth-page__link" onClick={onSignUp}>

@@ -174,6 +174,14 @@ def init_db():
                 FOREIGN KEY (user_id) REFERENCES User(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS PasswordReset (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                FOREIGN KEY (user_id) REFERENCES User(id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS Session (
                 token_hash TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
@@ -389,6 +397,21 @@ def get_user_by_username(username: str) -> User | None:
     return User.model_validate(dict(row))
 
 
+def get_user_by_email(email: str) -> User | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT id, email, password, username, email_verified, deleted_at
+            FROM User
+            WHERE email = ? COLLATE NOCASE
+            """,
+            (email,),
+        ).fetchone()
+    if row is None:
+        return None
+    return User.model_validate(dict(row))
+
+
 def update_user_password(user_id: UUID, password_hash: str) -> None:
     with get_conn() as conn:
         conn.execute(
@@ -410,6 +433,98 @@ def replace_verification_token(user_id: UUID, token_hash: str, expires_at: str) 
             """,
             (token_hash, str(user_id), expires_at),
         )
+
+
+def has_recent_unused_password_reset(user_id: UUID, expires_after: str) -> bool:
+    """True when an unused reset token expires after ``expires_after``.
+
+    Reset tokens expire one hour after they are issued, so this is the
+    timestamp check for the forgot-password cooldown.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT 1
+            FROM PasswordReset
+            WHERE user_id = ?
+              AND used_at IS NULL
+              AND expires_at > ?
+            """,
+            (str(user_id), expires_after),
+        ).fetchone()
+    return row is not None
+
+
+def replace_password_reset_token(
+    user_id: UUID, token_hash: str, expires_at: str
+) -> None:
+    """Store a new reset token and drop any older ones for this user."""
+    with get_conn() as conn:
+        conn.execute(
+            "DELETE FROM PasswordReset WHERE user_id = ?",
+            (str(user_id),),
+        )
+        conn.execute(
+            """
+            INSERT INTO PasswordReset (token_hash, user_id, expires_at)
+            VALUES (?, ?, ?)
+            """,
+            (token_hash, str(user_id), expires_at),
+        )
+
+
+def apply_password_reset(token_hash: str, password_hash: str, now: str) -> bool:
+    """Set a new password when the reset token is unused and unexpired.
+
+    Marks that token used and revokes every session. A soft-deleted account
+    still inside the restore window can reset; sign-in restores it later.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                pr.user_id AS user_id,
+                pr.expires_at AS expires_at,
+                pr.used_at AS used_at,
+                u.email_verified AS email_verified,
+                u.deleted_at AS deleted_at
+            FROM PasswordReset pr
+            JOIN User u ON u.id = pr.user_id
+            WHERE pr.token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+        if row is None or row["used_at"] is not None:
+            return False
+        if row["expires_at"] <= now:
+            return False
+        if not row["email_verified"]:
+            return False
+        if row["deleted_at"]:
+            try:
+                deleted_at = datetime.fromisoformat(row["deleted_at"])
+            except ValueError:
+                return False
+            if not account_within_restore_window(
+                deleted_at, datetime.fromisoformat(now)
+            ):
+                return False
+        updated = conn.execute(
+            """
+            UPDATE PasswordReset
+            SET used_at = ?
+            WHERE token_hash = ? AND used_at IS NULL
+            """,
+            (now, token_hash),
+        )
+        if updated.rowcount != 1:
+            return False
+        conn.execute(
+            "UPDATE User SET password = ? WHERE id = ?",
+            (password_hash, row["user_id"]),
+        )
+        conn.execute("DELETE FROM Session WHERE user_id = ?", (row["user_id"],))
+    return True
 
 
 def confirm_verification(token_hash: str, now: str) -> bool:
@@ -575,6 +690,7 @@ def _hard_delete_user(conn: sqlite3.Connection, user_id: str) -> None:
     )
     conn.execute("DELETE FROM Course WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM EmailVerification WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM PasswordReset WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM Session WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM User WHERE id = ?", (user_id,))
 
