@@ -24,22 +24,20 @@ _WRITTEN_LINK_ERROR = (
     "Do not write URLs. Search with find_resources and use attach_resources "
     "to attach catalog resources by id."
 )
-# Scheme plus a dotted host, www. plus a domain, or a bare host whose ending
-# is a real domain (example.com, youtube.com/watch). The ending must be
-# followed by "/" or the end of the token. Node.js/Express and
-# package.json/tsconfig are not links. "HTTP", "https", and "the http://
-# prefix" are allowed.
+# Scheme plus a dotted host, or www. plus a domain. A bare host counts only
+# when a lowercase domain ending is followed by "/" or "?" and at least one
+# more character (youtube.com/watch, example.org/path). Mixed-case names such
+# as System.IO, ASP.NET, and Socket.IO/Express are not links, and neither is
+# a bare example.com. "HTTP", "https", and "the http:// prefix" are allowed.
 _BARE_TLDS = (
     "online|info|tech|site|wiki|app|dev|edu|gov|int|mil|com|org|net|"
     "xyz|ai|au|be|br|ca|cc|ch|co|de|es|eu|fr|in|io|jp|ly|me|nl|no|nz|"
     "se|tv|uk|us"
 )
 _WRITTEN_LINK = re.compile(
-    rf"(?i)(?:"
-    rf"\b(?:https?://|www\.)[^\s/]+\.[^\s]+"
+    rf"(?i:\b(?:https?://|www\.)[^\s/]+\.[^\s]+)"
     rf"|"
-    rf"\b(?:[a-z0-9-]+\.)+(?:{_BARE_TLDS})\b(?:/[^\s]*|\?[^\s]*)?"
-    rf")"
+    rf"\b(?:[A-Za-z0-9-]+\.)+(?:{_BARE_TLDS})(?:/[^\s]+|\?[^\s]+)"
 )
 _FIND_RESOURCES_LIMIT = 10
 _QUERY_STOPWORDS = frozenset(

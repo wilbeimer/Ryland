@@ -530,7 +530,9 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
             "week_number": 1,
             "week_description": (
                 "Explain HTTP, https, and the http:// prefix versus a www. label. "
-                "Compare Node.js/Express, Vue.js/React, and package.json/tsconfig."
+                "Compare Node.js/Express, Vue.js/React, and package.json/tsconfig. "
+                "Use df.info(), logging.info, java.io, java.net, System.IO, "
+                "ASP.NET, Socket.IO, and Socket.IO/Express."
             ),
         }
     )
@@ -586,8 +588,7 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
             {
                 "course_name": "Watch",
                 "course_description": (
-                    "Open youtube.com/watch?v=dQw4w9WgXcQ, example.org/path, "
-                    "or example.com"
+                    "Open youtube.com/watch?v=dQw4w9WgXcQ or example.org/path"
                 ),
             },
             user_id,

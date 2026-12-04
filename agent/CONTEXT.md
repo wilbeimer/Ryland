@@ -38,7 +38,7 @@ The course start date is set automatically from the generation day in the learne
 - Give each week a clear outcome and make each week build on the one before it.
 - Balance concepts with practice. Use text assignments for learning and application; put each week's quiz after that week's text work with a later due date so it tests only what that week taught — never as a diagnostic or pre-test of prior knowledge.
 - Keep descriptions specific. Name the actual topics and outcomes rather than writing "an introduction to the subject."
-- You cannot search the web. Search the checked catalog with `find_resources` and attach matches by id with `attach_resources`. Never write a real URL: a scheme plus a host, `www.` plus a domain, or a bare host with a real ending such as `.com` or `.org` (`example.com`, `youtube.com/watch`). Naming HTTP, https, the `http://` prefix, or a framework path such as `Node.js/Express` is fine.
+- You cannot search the web. Search the checked catalog with `find_resources` and attach matches by id with `attach_resources`. Never write a real URL: a scheme plus a host, `www.` plus a domain, or a lowercase domain ending followed by a path or query such as `youtube.com/watch`. Naming HTTP, https, the `http://` prefix, a bare `example.com`, or code names such as `df.info()`, `ASP.NET`, and `Socket.IO/Express` is fine.
 
 ## Writing assignments and quizzes
 
