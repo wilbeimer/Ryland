@@ -24,9 +24,37 @@ _WRITTEN_LINK_ERROR = (
     "Do not write URLs. Search with find_resources and use attach_resources "
     "to attach catalog resources by id."
 )
-# A scheme plus a host, or www. plus a domain. Bare "http://", "https", and
-# "HTTP" are teaching words and are allowed.
-_WRITTEN_LINK = re.compile(r"(?i)\b(?:https?://|www\.)[^\s/]+\.[^\s]+")
+# Scheme plus a dotted host, www. plus a domain, or a bare domain that has a
+# path or query (youtube.com/watch, example.org/path). A hostname by itself,
+# "HTTP", "https", and "the http:// prefix" are allowed.
+_WRITTEN_LINK = re.compile(
+    r"(?i)(?:"
+    r"\b(?:https?://|www\.)[^\s/]+\.[^\s]+"
+    r"|"
+    r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s]*|\?[^\s]+)"
+    r")"
+)
+_FIND_RESOURCES_LIMIT = 10
+_QUERY_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "to",
+        "of",
+        "for",
+        "and",
+        "or",
+        "in",
+        "on",
+        "with",
+        "from",
+        "by",
+        "at",
+        "is",
+        "are",
+    }
+)
 
 
 def _contains_written_link(value: object) -> bool:
@@ -248,8 +276,9 @@ TOOLS = [
                 "query": {
                     "type": "string",
                     "description": (
-                        "Optional search text. Each word is matched on its own "
-                        "against titles and topics"
+                        "Optional search text. Filler words are ignored, and "
+                        "each remaining word is matched on its own against "
+                        "titles and topics. At most 10 matches are returned"
                     ),
                 },
                 "type": {
@@ -448,17 +477,22 @@ def find_resources(tool_input) -> tuple[dict, bool]:
             )
         )
     ranked.sort(key=lambda item: item[0], reverse=True)
-    return {"resources": [item for _, item in ranked]}, False
+    return {"resources": [item for _, item in ranked[:_FIND_RESOURCES_LIMIT]]}, False
 
 
 def _query_terms(query: str) -> list[str]:
-    """Split a search into words. Punctuation stuck to a word is ignored."""
+    """Split a search into words, dropping filler words.
+
+    Punctuation stuck to a word is ignored. If every word is a stopword,
+    the original words are used so the search is not empty.
+    """
     terms = []
     for raw in query.casefold().split():
         term = raw.strip(".,;:!?\"'()[]{}")
         if term:
             terms.append(term)
-    return terms
+    kept = [term for term in terms if term not in _QUERY_STOPWORDS]
+    return kept or terms
 
 
 def attach_resources(tool_input, user_id: UUID) -> tuple[dict, bool]:

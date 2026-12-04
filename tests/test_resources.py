@@ -100,9 +100,9 @@ def test_link_check_marks_ok_responses_and_rejects_404(monkeypatch):
     assert gone.title is None
     assert gone.url == "https://www.youtube.com/watch?v=00000000000"
 
-    embedding_disabled = check_link("https://www.youtube.com/watch?v=aaaaaaaaaaa")
-    assert embedding_disabled.outcome == "ok"
-    assert embedding_disabled.title is None
+    private_or_unembeddable = check_link("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+    assert private_or_unembeddable.outcome == "unknown"
+    assert private_or_unembeddable.title is None
 
     assert check_link("https://example.com/denied").outcome == "unknown"
     assert check_link("https://example.com/timeout").outcome == "unknown"
@@ -439,6 +439,25 @@ def test_attach_resources_rejects_unusable_id(tmp_path, monkeypatch):
     assert phrase_error is False
     assert [item["id"] for item in phrase["resources"]] == [usable_id]
 
+    shore_id = str(uuid4())
+    _insert_resource(
+        shore_id,
+        title="At the shore",
+        url="https://example.com/shore",
+        status="approved",
+        ok=1,
+        topics=["tides"],
+    )
+    filtered, filter_error = find_resources({"query": "to vectors", "type": "article"})
+    assert filter_error is False
+    assert [item["id"] for item in filtered["resources"]] == [usable_id]
+    tides, tides_error = find_resources({"query": "to tides", "type": "article"})
+    assert tides_error is False
+    assert [item["id"] for item in tides["resources"]] == [shore_id]
+    fallback, fallback_error = find_resources({"query": "at the", "type": "article"})
+    assert fallback_error is False
+    assert [item["id"] for item in fallback["resources"]] == [shore_id]
+
     rejected, is_error = attach_resources(
         {
             "assignment_id": str(owned_assignment),
@@ -510,7 +529,8 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
             "course_id": created["course_id"],
             "week_number": 1,
             "week_description": (
-                "Explain HTTP, https, and the http:// prefix versus a www. label"
+                "Explain HTTP, https, and the http:// prefix versus a www. label. "
+                "The hostname youtube.com is a name, not a link."
             ),
         }
     )
@@ -561,6 +581,15 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
                     }
                 ],
             }
+        ),
+        create_course(
+            {
+                "course_name": "Watch",
+                "course_description": (
+                    "Open youtube.com/watch?v=dQw4w9WgXcQ or example.org/path"
+                ),
+            },
+            user_id,
         ),
     ]
     for result, is_error in rejected:

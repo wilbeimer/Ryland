@@ -88,15 +88,17 @@ def _http_outcome(status_code: int) -> Outcome:
 
 
 def _oembed_outcome(status_code: int) -> Outcome:
-    """oEmbed 200 is ok. 401 means embedding is disabled, so the video counts as ok.
+    """oEmbed 200 is ok. 400, 404, and 410 mean the video is gone.
 
-    400, 404, and 410 mean the video is gone.
+    401 is unknown, not ok. YouTube uses 401 both when embedding is disabled
+    and when the video is private, so treating it as ok would let a private
+    video into the usable catalog. Leave it unchecked and retry later.
     """
-    if status_code in {200, 401}:
+    if status_code == 200:
         return "ok"
     if status_code in {400, 404, 410}:
         return "dead"
-    if status_code in {403, 408, 429} or status_code >= 500:
+    if status_code in {401, 403, 408, 429} or status_code >= 500:
         return "unknown"
     return "unknown"
 
@@ -118,10 +120,11 @@ def _oembed_title(response: httpx.Response) -> str | None:
 def check_link(url: str) -> LinkStatus:
     """Classify ``url`` as ok, dead, or unknown.
 
-    Unknown covers 403, 408, 429, 5xx, timeouts, and connection errors.
-    Callers should leave those rows unchecked so a later pass can retry. A
-    YouTube title is included only when oEmbed returns 200. An oEmbed 401
-    (embedding disabled) is ok and has no title.
+    Unknown covers 401 from YouTube oEmbed, 403, 408, 429, 5xx, timeouts,
+    and connection errors. Callers should leave those rows unchecked so a
+    later pass can retry. A YouTube title is included only when oEmbed
+    returns 200. An oEmbed 401 is unknown because it covers both private
+    videos and videos with embedding disabled.
     """
     canonical = canonical_resource_url(url)
     if not _http_url(canonical):
