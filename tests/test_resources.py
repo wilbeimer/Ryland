@@ -1,9 +1,16 @@
 import json
 from datetime import datetime
 
+import httpx
+
 from backend import db
 from backend.link_check import CHECK_TIMEOUT_SECONDS, USER_AGENT, check_link
-from backend.resources import add_resource, load_seed_resources, usable_resources
+from backend.resources import (
+    add_resource,
+    check_unchecked_resources,
+    load_seed_resources,
+    usable_resources,
+)
 
 OEMBED = "https://www.youtube.com/oembed"
 
@@ -27,10 +34,24 @@ def test_link_check_marks_ok_responses_and_rejects_404(monkeypatch):
             assert kwargs["params"]["format"] == "json"
             if target.endswith("v=00000000000"):
                 return _Response(404)
+            if target.endswith("v=aaaaaaaaaaa"):
+                return _Response(401)
+            if target.endswith("v=bbbbbbbbbbb"):
+                return _Response(503)
             assert target == "https://www.youtube.com/watch?v=fNk_zzaMoSs"
             return _Response(200, {"title": "Vectors, what even are they?"})
         if url.endswith("/missing"):
             return _Response(404)
+        if url.endswith("/gone"):
+            return _Response(410)
+        if url.endswith("/denied"):
+            return _Response(403)
+        if url.endswith("/limit"):
+            return _Response(429)
+        if url.endswith("/down"):
+            return _Response(503)
+        if url.endswith("/drop"):
+            raise httpx.ConnectError("connection refused")
         if url.endswith("/moved"):
             return _Response(302)
         return _Response(200)
@@ -38,30 +59,45 @@ def test_link_check_marks_ok_responses_and_rejects_404(monkeypatch):
     monkeypatch.setattr("backend.link_check.httpx.get", fake_get)
 
     youtube = check_link("https://youtu.be/fNk_zzaMoSs?si=ignored&t=12")
+    assert youtube.outcome == "ok"
     assert youtube.ok is True
     assert youtube.url == "https://www.youtube.com/watch?v=fNk_zzaMoSs"
     assert youtube.title == "Vectors, what even are they?"
 
     listed = check_link("https://www.youtube.com/watch?v=fNk_zzaMoSs&list=PLexample")
-    assert listed.ok is True
+    assert listed.outcome == "ok"
     assert listed.url == "https://www.youtube.com/watch?v=fNk_zzaMoSs"
 
     page = check_link("https://docs.python.org/3/")
-    assert page.ok is True
+    assert page.outcome == "ok"
     assert page.url == "https://docs.python.org/3/"
     assert page.title is None
 
     moved = check_link("https://example.com/moved")
-    assert moved.ok is True
+    assert moved.outcome == "ok"
 
     missing = check_link("https://example.com/missing")
+    assert missing.outcome == "dead"
     assert missing.ok is False
-    assert missing.checked is True
+
+    gone_page = check_link("https://example.com/gone")
+    assert gone_page.outcome == "dead"
 
     gone = check_link("https://www.youtube.com/watch?v=00000000000")
-    assert gone.ok is False
+    assert gone.outcome == "dead"
     assert gone.title is None
     assert gone.url == "https://www.youtube.com/watch?v=00000000000"
+
+    private = check_link("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+    assert private.outcome == "dead"
+
+    assert check_link("https://example.com/denied").outcome == "unknown"
+    assert check_link("https://example.com/limit").outcome == "unknown"
+    assert check_link("https://example.com/down").outcome == "unknown"
+    assert (
+        check_link("https://www.youtube.com/watch?v=bbbbbbbbbbb").outcome == "unknown"
+    )
+    assert check_link("https://example.com/drop").outcome == "unknown"
 
 
 def test_seed_load_inserts_checked_row_and_skips_duplicate(tmp_path, monkeypatch):
@@ -85,12 +121,18 @@ def test_seed_load_inserts_checked_row_and_skips_duplicate(tmp_path, monkeypatch
     )
 
     def fake_get(url, **kwargs):
+        if url.endswith("/flaky"):
+            raise httpx.ConnectError("connection refused")
+        if url.endswith("/blocked"):
+            return _Response(503)
+        if url.endswith("/limited"):
+            return _Response(429)
         if url == OEMBED:
             target = kwargs["params"]["url"]
             if "00000000000" in target:
                 return _Response(404)
             return _Response(200, {"title": "Vectors, what even are they?"})
-        if url.endswith("/missing"):
+        if url.endswith(("/missing", "/removed")):
             return _Response(404)
         return _Response(200)
 
@@ -213,3 +255,74 @@ def test_seed_load_inserts_checked_row_and_skips_duplicate(tmp_path, monkeypatch
         "https://example.com/manual",
         "https://www.youtube.com/watch?v=fNk_zzaMoSs",
     }
+    assert (
+        add_resource(
+            "https://example.com/limited",
+            "Rate limited",
+            "article",
+            ["programming"],
+            "manual",
+        )
+        is None
+    )
+
+    retry_seed = tmp_path / "retry.json"
+    retry_seed.write_text(
+        json.dumps(
+            [
+                {
+                    "title": "Stable notes",
+                    "url": "https://example.com/stable",
+                    "type": "article",
+                    "topics": ["programming"],
+                },
+                {
+                    "title": "Flaky notes",
+                    "url": "https://example.com/flaky",
+                    "type": "article",
+                    "topics": ["programming"],
+                },
+                {
+                    "title": "Blocked notes",
+                    "url": "https://example.com/blocked",
+                    "type": "article",
+                    "topics": ["programming"],
+                },
+                {
+                    "title": "Missing notes",
+                    "url": "https://example.com/removed",
+                    "type": "article",
+                    "topics": ["programming"],
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("backend.resources.SEED_PATH", retry_seed)
+    assert load_seed_resources(check=False) == 4
+    assert check_unchecked_resources() == 2
+
+    with db.get_conn() as conn:
+        retried = {item["url"]: item for item in conn.execute("""
+                SELECT url, ok, last_checked
+                FROM Resource
+                WHERE url IN (
+                    'https://example.com/stable',
+                    'https://example.com/flaky',
+                    'https://example.com/blocked',
+                    'https://example.com/removed',
+                    'https://example.com/limited'
+                )
+                """).fetchall()}
+    assert retried["https://example.com/stable"]["ok"] == 1
+    assert datetime.fromisoformat(retried["https://example.com/stable"]["last_checked"])
+    assert retried["https://example.com/flaky"]["ok"] == 0
+    assert retried["https://example.com/flaky"]["last_checked"] is None
+    assert retried["https://example.com/blocked"]["ok"] == 0
+    assert retried["https://example.com/blocked"]["last_checked"] is None
+    assert retried["https://example.com/removed"]["ok"] == 0
+    assert datetime.fromisoformat(
+        retried["https://example.com/removed"]["last_checked"]
+    )
+    assert "https://example.com/limited" not in retried
+    assert check_unchecked_resources() == 0

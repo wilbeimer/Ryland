@@ -172,13 +172,16 @@ def load_seed_resources(*, check: bool = False) -> int:
                 missing.append(item)
     for item in missing:
         result = check_link(item["url"])
-        checked_at = datetime.now(UTC).isoformat() if result.checked else None
+        # Unknown leaves last_checked unset so the next startup check retries.
+        checked_at = (
+            datetime.now(UTC).isoformat() if result.outcome != "unknown" else None
+        )
         title = item["title"] or (result.title or "")
         with db.get_conn() as conn:
             resource_id = _insert_seed_item(
                 conn,
                 {**item, "title": title, "url": result.url},
-                ok=result.ok if result.checked else False,
+                ok=result.outcome == "ok",
                 last_checked=checked_at,
             )
             if resource_id is not None:
@@ -189,7 +192,8 @@ def load_seed_resources(*, check: bool = False) -> int:
 def check_unchecked_resources() -> int:
     """Fill ``ok`` and ``last_checked`` for rows that have not been checked.
 
-    A transport failure leaves the row unchecked so the next pass can retry.
+    An unknown result (403, 429, 5xx, timeout, connection error) does not
+    change ``ok`` and leaves ``last_checked`` unset so the next pass retries.
     """
     with db.get_conn() as conn:
         rows = conn.execute("""
@@ -201,8 +205,8 @@ def check_unchecked_resources() -> int:
     updated = 0
     for resource_id, title, url in pending:
         result = check_link(url)
-        if not result.checked:
-            logger.warning("Could not check resource %s", url)
+        if result.outcome == "unknown":
+            logger.warning("Resource check inconclusive for %s", url)
             continue
         checked_title = title.strip() if isinstance(title, str) else ""
         if not checked_title and result.title:

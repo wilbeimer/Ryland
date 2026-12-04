@@ -2,14 +2,17 @@
 
 YouTube watch and youtu.be links use the public oEmbed endpoint. Every other
 http(s) URL is a GET that follows redirects. Any domain is accepted when the
-response is 2xx or 3xx.
+response is ok. A dead result is final. An unknown result should be retried.
 """
 
 import re
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+
+Outcome = Literal["ok", "dead", "unknown"]
 
 OEMBED_URL = "https://www.youtube.com/oembed"
 CHECK_TIMEOUT_SECONDS = 5.0
@@ -25,10 +28,15 @@ _YOUTU_BE_HOSTS = {"youtu.be", "www.youtu.be"}
 
 @dataclass(frozen=True)
 class LinkStatus:
-    ok: bool
+    """``ok`` is reachable, ``dead`` is gone, ``unknown`` should be retried."""
+
+    outcome: Outcome
     url: str
     title: str | None = None
-    checked: bool = True
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome == "ok"
 
 
 def youtube_video_id(url: str) -> str | None:
@@ -66,8 +74,28 @@ def _http_url(url: str) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.hostname)
 
 
-def _status_ok(status_code: int) -> bool:
-    return 200 <= status_code < 400
+def _http_outcome(status_code: int) -> Outcome:
+    """2xx/3xx is ok. 404 and 410 are dead. 403, 429, and 5xx are unknown."""
+    if 200 <= status_code < 400:
+        return "ok"
+    if status_code in {404, 410}:
+        return "dead"
+    if status_code in {403, 429} or status_code >= 500:
+        return "unknown"
+    if 400 <= status_code < 500:
+        return "dead"
+    return "unknown"
+
+
+def _oembed_outcome(status_code: int) -> Outcome:
+    """oEmbed 200 is ok. 400, 401, and 404 mean the video is gone."""
+    if status_code == 200:
+        return "ok"
+    if status_code in {400, 401, 404, 410}:
+        return "dead"
+    if status_code in {403, 429} or status_code >= 500:
+        return "unknown"
+    return "unknown"
 
 
 def _oembed_title(response: httpx.Response) -> str | None:
@@ -85,14 +113,15 @@ def _oembed_title(response: httpx.Response) -> str | None:
 
 
 def check_link(url: str) -> LinkStatus:
-    """Return whether ``url`` is reachable, plus a YouTube title when oEmbed has one.
+    """Classify ``url`` as ok, dead, or unknown.
 
-    Transport failures are not ok and are left unchecked so a later pass can retry.
-    An HTTP response, including 404, counts as checked.
+    Unknown covers 403, 429, 5xx, timeouts, and connection errors. Callers
+    should leave those rows unchecked so a later pass can retry. A YouTube
+    title is included only when oEmbed returns 200.
     """
     canonical = canonical_resource_url(url)
     if not _http_url(canonical):
-        return LinkStatus(ok=False, url=canonical, checked=True)
+        return LinkStatus(outcome="dead", url=canonical)
     try:
         if youtube_video_id(canonical):
             response = httpx.get(
@@ -102,19 +131,15 @@ def check_link(url: str) -> LinkStatus:
                 timeout=CHECK_TIMEOUT_SECONDS,
                 follow_redirects=True,
             )
-            ok = response.status_code == 200
-            title = _oembed_title(response) if ok else None
-            return LinkStatus(ok=ok, url=canonical, title=title, checked=True)
+            outcome = _oembed_outcome(response.status_code)
+            title = _oembed_title(response) if outcome == "ok" else None
+            return LinkStatus(outcome=outcome, url=canonical, title=title)
         response = httpx.get(
             canonical,
             headers=_request_headers(),
             timeout=CHECK_TIMEOUT_SECONDS,
             follow_redirects=True,
         )
-        return LinkStatus(
-            ok=_status_ok(response.status_code),
-            url=canonical,
-            checked=True,
-        )
+        return LinkStatus(outcome=_http_outcome(response.status_code), url=canonical)
     except httpx.HTTPError:
-        return LinkStatus(ok=False, url=canonical, checked=False)
+        return LinkStatus(outcome="unknown", url=canonical)
