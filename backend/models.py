@@ -390,3 +390,35 @@ class GenerateJobOut(BaseModel):
     course: CourseOut | None = None
     error: str | None = None
     questions: list[str] | None = None
+
+
+class ResourceType(Enum):
+    YOUTUBE = "youtube"
+    ARTICLE = "article"
+    DOCS = "docs"
+    BOOK = "book"
+
+
+class ResourceSource(Enum):
+    SEED = "seed"
+    MANUAL = "manual"
+    YOUTUBE_API = "youtube_api"
+    AGENT = "agent"
+
+
+class ResourceStatus(Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class Resource(BaseModel):
+    id: UUID
+    title: str
+    url: str
+    type: ResourceType
+    topics: list[str]
+    source: ResourceSource
+    last_checked: datetime | None = None
+    ok: bool
+    status: ResourceStatus
