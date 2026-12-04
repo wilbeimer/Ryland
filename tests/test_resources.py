@@ -530,7 +530,7 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
             "week_number": 1,
             "week_description": (
                 "Explain HTTP, https, and the http:// prefix versus a www. label. "
-                "The hostname youtube.com is a name, not a link."
+                "Compare Node.js/Express, Vue.js/React, and package.json/tsconfig."
             ),
         }
     )
@@ -586,7 +586,8 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
             {
                 "course_name": "Watch",
                 "course_description": (
-                    "Open youtube.com/watch?v=dQw4w9WgXcQ or example.org/path"
+                    "Open youtube.com/watch?v=dQw4w9WgXcQ, example.org/path, "
+                    "or example.com"
                 ),
             },
             user_id,
