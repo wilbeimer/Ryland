@@ -29,7 +29,6 @@ from backend.exceptions import (
 )
 from backend.models import Assignment, Course, Quiz, User, Week
 
-DB_PATH = Path(__file__).parent / "curriculum.db"
 SEED_USER_ID = "00000000-0000-0000-0000-000000000001"
 SEED_USERNAME = "test"
 SEED_EMAIL = "test@mail.com"
@@ -41,9 +40,19 @@ def dev_seed_enabled() -> bool:
     return os.getenv("RYLAND_DEV_SEED", "").strip() == "1"
 
 
+def db_path() -> Path:
+    """SQLite path. ``RYLAND_DB_PATH`` overrides ``backend/curriculum.db``."""
+    configured = os.getenv("RYLAND_DB_PATH", "").strip()
+    if not configured:
+        return Path(__file__).parent / "curriculum.db"
+    return Path(configured)
+
+
 @contextmanager
-def get_conn(path=DB_PATH):
-    conn = sqlite3.connect(path)
+def get_conn(path: Path | str | None = None):
+    database = db_path() if path is None else Path(path)
+    database.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(database)
     conn.row_factory = sqlite3.Row
     try:
         with conn:
