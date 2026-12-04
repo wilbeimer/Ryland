@@ -1,0 +1,318 @@
+"""Curated learning resources stored in the shared SQLite database."""
+
+import json
+import logging
+import os
+import sqlite3
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from backend import db
+from backend.link_check import canonical_resource_url, check_link
+from backend.models import Resource
+
+logger = logging.getLogger(__name__)
+
+SEED_PATH = Path(__file__).parent / "resources_seed.json"
+
+RESOURCE_TYPES = ("youtube", "article", "docs", "book")
+RESOURCE_SOURCES = ("seed", "manual", "youtube_api", "agent")
+RESOURCE_STATUSES = ("pending", "approved", "rejected")
+
+# Approved rows that passed the checker. Pending and rejected stay out.
+USABLE_RESOURCE_WHERE = "status = 'approved' AND ok = 1"
+
+_CHECK_THREAD_LOCK = threading.Lock()
+_check_started = False
+
+
+def default_resource_status(source: str) -> str:
+    """Seed and manual additions are approved. API and agent rows wait."""
+    if source in {"seed", "manual"}:
+        return "approved"
+    if source in {"youtube_api", "agent"}:
+        return "pending"
+    raise ValueError(f"unknown resource source: {source}")
+
+
+def _require_choice(value: str, allowed: tuple[str, ...], label: str) -> str:
+    if value not in allowed:
+        allowed_text = ", ".join(allowed)
+        raise ValueError(f"{label} must be one of: {allowed_text}")
+    return value
+
+
+def _clean_topics(topics: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    for topic in topics:
+        text = str(topic).strip()
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
+def _read_seed() -> list[dict]:
+    if not SEED_PATH.is_file():
+        return []
+    payload = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise TypeError("resources seed must be a JSON list")
+    items: list[dict] = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            raise TypeError("resources seed entries must be objects")
+        title = entry.get("title")
+        url = entry.get("url")
+        resource_type = entry.get("type")
+        topics = entry.get("topics", [])
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("resources seed title is required")
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("resources seed url is required")
+        _require_choice(str(resource_type), RESOURCE_TYPES, "type")
+        if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
+            raise ValueError("resources seed topics must be a list of strings")
+        items.append(
+            {
+                "title": title.strip(),
+                "url": canonical_resource_url(url),
+                "type": resource_type,
+                "topics": _clean_topics(topics),
+            }
+        )
+    return items
+
+
+def _url_exists(conn: sqlite3.Connection, url: str) -> bool:
+    row = conn.execute("SELECT 1 FROM Resource WHERE url = ?", (url,)).fetchone()
+    return row is not None
+
+
+def _insert_resource(
+    conn: sqlite3.Connection,
+    *,
+    title: str,
+    url: str,
+    type: str,
+    topics: list[str],
+    source: str,
+    last_checked: str | None,
+    ok: bool,
+    status: str,
+) -> str | None:
+    resource_id = str(uuid4())
+    try:
+        conn.execute(
+            """
+            INSERT INTO Resource (
+                id, title, url, type, topics, source, last_checked, ok, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                resource_id,
+                title,
+                url,
+                type,
+                json.dumps(topics),
+                source,
+                last_checked,
+                1 if ok else 0,
+                status,
+            ),
+        )
+    except sqlite3.IntegrityError:
+        return None
+    return resource_id
+
+
+def _insert_seed_item(
+    conn: sqlite3.Connection,
+    item: dict,
+    *,
+    ok: bool,
+    last_checked: str | None,
+) -> str | None:
+    if _url_exists(conn, item["url"]):
+        return None
+    return _insert_resource(
+        conn,
+        title=item["title"],
+        url=item["url"],
+        type=item["type"],
+        topics=item["topics"],
+        source="seed",
+        last_checked=last_checked,
+        ok=ok,
+        status="approved",
+    )
+
+
+def load_seed_resources(*, check: bool = False) -> int:
+    """Insert seed URLs that are not already stored.
+
+    ``check=False`` writes ``ok=0`` and leaves ``last_checked`` null so startup
+    does not touch the network. ``check=True`` stores the checker result.
+    Duplicate URLs are skipped. Returns the number of rows inserted.
+    """
+    items = _read_seed()
+    inserted = 0
+    if not check:
+        with db.get_conn() as conn:
+            for item in items:
+                if _insert_seed_item(conn, item, ok=False, last_checked=None):
+                    inserted += 1
+        return inserted
+
+    missing: list[dict] = []
+    with db.get_conn() as conn:
+        for item in items:
+            if not _url_exists(conn, item["url"]):
+                missing.append(item)
+    for item in missing:
+        result = check_link(item["url"])
+        # Unknown leaves last_checked unset so the next startup check retries.
+        checked_at = (
+            datetime.now(UTC).isoformat() if result.outcome != "unknown" else None
+        )
+        title = item["title"] or (result.title or "")
+        with db.get_conn() as conn:
+            resource_id = _insert_seed_item(
+                conn,
+                {**item, "title": title, "url": result.url},
+                ok=result.outcome == "ok",
+                last_checked=checked_at,
+            )
+            if resource_id is not None:
+                inserted += 1
+    return inserted
+
+
+def check_unchecked_resources() -> int:
+    """Fill ``ok`` and ``last_checked`` for rows that have not been checked.
+
+    An unknown result (403, 429, 5xx, timeout, connection error) does not
+    change ``ok`` and leaves ``last_checked`` unset so the next pass retries.
+    """
+    with db.get_conn() as conn:
+        rows = conn.execute("""
+            SELECT id, title, url
+            FROM Resource
+            WHERE last_checked IS NULL
+            """).fetchall()
+        pending = [(row["id"], row["title"], row["url"]) for row in rows]
+    updated = 0
+    for resource_id, title, url in pending:
+        result = check_link(url)
+        if result.outcome == "unknown":
+            logger.warning("Resource check inconclusive for %s", url)
+            continue
+        checked_title = title.strip() if isinstance(title, str) else ""
+        if not checked_title and result.title:
+            checked_title = result.title
+        if not checked_title:
+            checked_title = url
+        with db.get_conn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE Resource
+                SET ok = ?, last_checked = ?, title = ?
+                WHERE id = ? AND last_checked IS NULL
+                """,
+                (
+                    1 if result.ok else 0,
+                    datetime.now(UTC).isoformat(),
+                    checked_title,
+                    resource_id,
+                ),
+            )
+            updated += cursor.rowcount
+    return updated
+
+
+def _check_unchecked_safely() -> None:
+    try:
+        check_unchecked_resources()
+    except Exception:
+        logger.exception("Unchecked resource links were not updated")
+
+
+def schedule_resource_checks() -> None:
+    """Start one daemon pass over unchecked rows. Pytest does not start it."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    global _check_started
+    with _CHECK_THREAD_LOCK:
+        if _check_started:
+            return
+        thread = threading.Thread(
+            target=_check_unchecked_safely,
+            name="ryland-resource-check",
+            daemon=True,
+        )
+        thread.start()
+        _check_started = True
+
+
+def add_resource(
+    url: str,
+    title: str | None,
+    type: str,
+    topics: list[str],
+    source: str,
+    status: str | None = None,
+) -> str | None:
+    """Check ``url`` and insert it when the link is ok.
+
+    Skips a URL that is already stored. ``status`` defaults to approved for
+    manual and seed rows, and pending for ``youtube_api`` and ``agent``.
+    Returns the new id, or None when the link is not ok or the URL exists.
+    """
+    resource_type = _require_choice(type, RESOURCE_TYPES, "type")
+    resource_source = _require_choice(source, RESOURCE_SOURCES, "source")
+    resource_status = (
+        default_resource_status(resource_source)
+        if status is None
+        else _require_choice(status, RESOURCE_STATUSES, "status")
+    )
+    canonical = canonical_resource_url(url)
+    with db.get_conn() as conn:
+        if _url_exists(conn, canonical):
+            return None
+    result = check_link(url)
+    if not result.ok:
+        return None
+    final_title = (title or "").strip() or (result.title or "").strip()
+    if not final_title:
+        return None
+    with db.get_conn() as conn:
+        return _insert_resource(
+            conn,
+            title=final_title,
+            url=result.url,
+            type=resource_type,
+            topics=_clean_topics(topics),
+            source=resource_source,
+            last_checked=datetime.now(UTC).isoformat(),
+            ok=True,
+            status=resource_status,
+        )
+
+
+def _resource_from_row(row: sqlite3.Row) -> Resource:
+    data = dict(row)
+    data["topics"] = json.loads(data["topics"])
+    return Resource.model_validate(data)
+
+
+def usable_resources() -> list[Resource]:
+    """Approved resources whose link check succeeded."""
+    with db.get_conn() as conn:
+        rows = conn.execute(f"""
+            SELECT id, title, url, type, topics, source, last_checked, ok, status
+            FROM Resource
+            WHERE {USABLE_RESOURCE_WHERE}
+            ORDER BY title COLLATE NOCASE
+            """).fetchall()
+    return [_resource_from_row(row) for row in rows]

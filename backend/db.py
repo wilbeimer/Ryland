@@ -237,9 +237,35 @@ def init_db():
                 questions TEXT NOT NULL CHECK (json_valid(questions)),
                 FOREIGN KEY (assignment_id) REFERENCES Assignment(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS Resource (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                url TEXT NOT NULL UNIQUE,
+                type TEXT NOT NULL CHECK (type IN ('youtube', 'article', 'docs', 'book')),
+                topics TEXT NOT NULL CHECK (
+                    json_valid(topics) AND json_type(topics) = 'array'
+                ),
+                source TEXT NOT NULL CHECK (
+                    source IN ('seed', 'manual', 'youtube_api', 'agent')
+                ),
+                last_checked TEXT CHECK (
+                    last_checked IS NULL OR julianday(last_checked) IS NOT NULL
+                ),
+                ok INTEGER NOT NULL CHECK (ok IN (0, 1)) DEFAULT 0,
+                status TEXT NOT NULL CHECK (
+                    status IN ('pending', 'approved', 'rejected')
+                ) DEFAULT 'pending'
+            );
             """)
         _ensure_user_columns(conn)
         _ensure_course_columns(conn)
+    # Insert seed rows unchecked so a down network cannot stall startup.
+    # The check itself runs on a daemon thread (skipped under pytest).
+    from backend.resources import load_seed_resources, schedule_resource_checks
+
+    load_seed_resources(check=False)
+    schedule_resource_checks()
     # Accounts past the restore window are removed on startup. No scheduler.
     purge_expired_accounts()
 

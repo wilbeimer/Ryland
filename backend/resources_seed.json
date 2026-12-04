@@ -1,0 +1,110 @@
+[
+  {
+    "title": "Python documentation",
+    "url": "https://docs.python.org/3/",
+    "type": "docs",
+    "topics": ["python", "programming"]
+  },
+  {
+    "title": "MDN JavaScript Guide",
+    "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide",
+    "type": "docs",
+    "topics": ["javascript", "programming"]
+  },
+  {
+    "title": "Go documentation",
+    "url": "https://go.dev/doc/",
+    "type": "docs",
+    "topics": ["go", "programming"]
+  },
+  {
+    "title": "SQLite documentation",
+    "url": "https://www.sqlite.org/docs.html",
+    "type": "docs",
+    "topics": ["sqlite", "databases"]
+  },
+  {
+    "title": "NumPy documentation",
+    "url": "https://numpy.org/doc/stable/",
+    "type": "docs",
+    "topics": ["python", "math"]
+  },
+  {
+    "title": "The Rust Programming Language",
+    "url": "https://doc.rust-lang.org/book/",
+    "type": "book",
+    "topics": ["rust", "programming"]
+  },
+  {
+    "title": "Pro Git",
+    "url": "https://git-scm.com/book/en/v2",
+    "type": "book",
+    "topics": ["git"]
+  },
+  {
+    "title": "Eloquent JavaScript",
+    "url": "https://eloquentjavascript.net/",
+    "type": "book",
+    "topics": ["javascript"]
+  },
+  {
+    "title": "Crafting Interpreters",
+    "url": "https://craftinginterpreters.com/",
+    "type": "book",
+    "topics": ["compilers", "programming"]
+  },
+  {
+    "title": "Structure and Interpretation of Computer Programs",
+    "url": "https://sarabander.github.io/sicp/",
+    "type": "book",
+    "topics": ["computer-science"]
+  },
+  {
+    "title": "OpenStax College Algebra",
+    "url": "https://openstax.org/books/college-algebra/pages/preface",
+    "type": "book",
+    "topics": ["math", "algebra"]
+  },
+  {
+    "title": "MIT OCW 18.06 Linear Algebra",
+    "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/",
+    "type": "article",
+    "topics": ["math", "linear-algebra"]
+  },
+  {
+    "title": "MIT OCW 6.006 Introduction to Algorithms",
+    "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/",
+    "type": "article",
+    "topics": ["algorithms"]
+  },
+  {
+    "title": "CS50x",
+    "url": "https://cs50.harvard.edu/x/",
+    "type": "article",
+    "topics": ["computer-science"]
+  },
+  {
+    "title": "Khan Academy Linear Algebra",
+    "url": "https://www.khanacademy.org/math/linear-algebra",
+    "type": "article",
+    "topics": ["math", "linear-algebra"]
+  },
+  {
+    "title": "3Blue1Brown: Vectors",
+    "url": "https://www.youtube.com/watch?v=fNk_zzaMoSs",
+    "type": "youtube",
+    "topics": ["math", "linear-algebra"]
+  },
+  {
+    "title": "MIT 6.006 Lecture 1: Algorithmic Thinking",
+    "url": "https://www.youtube.com/watch?v=HtSuA80QTyo",
+    "type": "youtube",
+    "topics": ["algorithms"]
+  },
+  {
+    "title": "Gilbert Strang: Elimination with Matrices",
+    "url": "https://www.youtube.com/watch?v=QVKj3LADCnA",
+    "type": "youtube",
+    "topics": ["math", "linear-algebra"]
+  }
+]
