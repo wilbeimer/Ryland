@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from uuid import UUID, uuid4
 
@@ -23,13 +24,14 @@ _WRITTEN_LINK_ERROR = (
     "Do not write URLs. Search with find_resources and use attach_resources "
     "to attach catalog resources by id."
 )
-_URL_MARKERS = ("http://", "https://", "www.")
+# A scheme plus a host, or www. plus a domain. Bare "http://", "https", and
+# "HTTP" are teaching words and are allowed.
+_WRITTEN_LINK = re.compile(r"(?i)\b(?:https?://|www\.)[^\s/]+\.[^\s]+")
 
 
 def _contains_written_link(value: object) -> bool:
     if isinstance(value, str):
-        folded = value.casefold()
-        return any(marker in folded for marker in _URL_MARKERS)
+        return _WRITTEN_LINK.search(value) is not None
     if isinstance(value, dict):
         return any(_contains_written_link(item) for item in value.values())
     if isinstance(value, list):
@@ -246,7 +248,8 @@ TOOLS = [
                 "query": {
                     "type": "string",
                     "description": (
-                        "Optional text matched against resource titles and topics"
+                        "Optional search text. Each word is matched on its own "
+                        "against titles and topics"
                     ),
                 },
                 "type": {
@@ -422,24 +425,40 @@ def find_resources(tool_input) -> tuple[dict, bool]:
         allowed = ", ".join(RESOURCE_TYPES)
         return {"content": f"type must be one of: {allowed}"}, True
 
-    needle = query.casefold()
-    matches = []
+    terms = _query_terms(query)
+    ranked: list[tuple[int, dict]] = []
     for resource in usable_resources():
         if resource_type is not None and resource.type.value != resource_type:
             continue
-        if needle:
+        hits = 0
+        if terms:
             haystack = " ".join([resource.title, *resource.topics]).casefold()
-            if needle not in haystack:
+            hits = sum(term in haystack for term in terms)
+            if hits == 0:
                 continue
-        matches.append(
-            {
-                "id": str(resource.id),
-                "title": resource.title,
-                "type": resource.type.value,
-                "topics": list(resource.topics),
-            }
+        ranked.append(
+            (
+                hits,
+                {
+                    "id": str(resource.id),
+                    "title": resource.title,
+                    "type": resource.type.value,
+                    "topics": list(resource.topics),
+                },
+            )
         )
-    return {"resources": matches}, False
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return {"resources": [item for _, item in ranked]}, False
+
+
+def _query_terms(query: str) -> list[str]:
+    """Split a search into words. Punctuation stuck to a word is ignored."""
+    terms = []
+    for raw in query.casefold().split():
+        term = raw.strip(".,;:!?\"'()[]{}")
+        if term:
+            terms.append(term)
+    return terms
 
 
 def attach_resources(tool_input, user_id: UUID) -> tuple[dict, bool]:

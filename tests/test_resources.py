@@ -433,6 +433,12 @@ def test_attach_resources_rejects_unusable_id(tmp_path, monkeypatch):
     assert [item["id"] for item in found["resources"]] == [usable_id]
     assert set(found["resources"][0]) == {"id", "title", "type", "topics"}
 
+    phrase, phrase_error = find_resources(
+        {"query": "linear algebra vectors", "type": "article"}
+    )
+    assert phrase_error is False
+    assert [item["id"] for item in phrase["resources"]] == [usable_id]
+
     rejected, is_error = attach_resources(
         {
             "assignment_id": str(owned_assignment),
@@ -498,6 +504,18 @@ def test_create_tools_reject_written_urls(tmp_path, monkeypatch):
     )
     assert is_error is False
     assert created["course_id"]
+
+    concept, is_error = create_week(
+        {
+            "course_id": created["course_id"],
+            "week_number": 1,
+            "week_description": (
+                "Explain HTTP, https, and the http:// prefix versus a www. label"
+            ),
+        }
+    )
+    assert is_error is False
+    assert concept["week_id"]
 
     rejected = [
         create_course(
