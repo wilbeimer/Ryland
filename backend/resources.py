@@ -192,7 +192,7 @@ def load_seed_resources(*, check: bool = False) -> int:
 def check_unchecked_resources() -> int:
     """Fill ``ok`` and ``last_checked`` for rows that have not been checked.
 
-    An unknown result (403, 429, 5xx, timeout, connection error) does not
+    An unknown result (403, 408, 429, 5xx, timeout, connection error) does not
     change ``ok`` and leaves ``last_checked`` unset so the next pass retries.
     """
     with db.get_conn() as conn:

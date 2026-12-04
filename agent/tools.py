@@ -12,10 +12,38 @@ from backend.db import (
     add_course_to_db,
     add_quiz_to_db,
     add_week_to_db,
+    attach_assignment_resources,
     get_week_schedule_context,
 )
 from backend.exceptions import InvalidQuizError
 from backend.models import Assignment, AssignmentType, Course, Quiz, Week
+from backend.resources import RESOURCE_TYPES, usable_resources
+
+_WRITTEN_LINK_ERROR = (
+    "Do not write URLs. Search with find_resources and use attach_resources "
+    "to attach catalog resources by id."
+)
+_URL_MARKERS = ("http://", "https://", "www.")
+
+
+def _contains_written_link(value: object) -> bool:
+    if isinstance(value, str):
+        folded = value.casefold()
+        return any(marker in folded for marker in _URL_MARKERS)
+    if isinstance(value, dict):
+        return any(_contains_written_link(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_written_link(item) for item in value)
+    return False
+
+
+def _reject_written_links(
+    tool_input: object,
+) -> tuple[dict[str, str], bool] | None:
+    if _contains_written_link(tool_input):
+        return {"content": _WRITTEN_LINK_ERROR}, True
+    return None
+
 
 TOOLS = [
     {
@@ -206,6 +234,55 @@ TOOLS = [
         },
     },
     {
+        "name": "find_resources",
+        "description": (
+            "Search the checked catalog for usable resources (approved and ok). "
+            "Returns id, title, type, and topics. Does not return URLs. "
+            "Pass the ids to attach_resources."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": (
+                        "Optional text matched against resource titles and topics"
+                    ),
+                },
+                "type": {
+                    "type": "string",
+                    "enum": ["youtube", "article", "docs", "book"],
+                    "description": "Optional resource type filter",
+                },
+            },
+        },
+    },
+    {
+        "name": "attach_resources",
+        "description": (
+            "Link catalog resources to an assignment by id. "
+            "Takes assignment_id from create_assignment and resource ids from "
+            "find_resources. Only usable resources and assignments owned by "
+            "the current user are accepted."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "assignment_id": {
+                    "type": "string",
+                    "description": "The assignment_id returned by create_assignment",
+                },
+                "resource_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string"},
+                    "description": "Resource ids returned by find_resources",
+                },
+            },
+            "required": ["assignment_id", "resource_ids"],
+        },
+    },
+    {
         "name": "ask_user",
         "description": "Ask the user a clarifying question when the request is missing information you need. Use this tool any time you need clarification or missing information from the user before proceeding. Do not ask the user questions in plain text — always use this tool.",
         "input_schema": {
@@ -223,6 +300,9 @@ def create_course(
     *,
     start_date: date | None = None,
 ) -> tuple[dict[str, str], bool]:
+    rejected = _reject_written_links(tool_input)
+    if rejected is not None:
+        return rejected
     course_id = uuid4()
     try:
         course = Course(
@@ -242,6 +322,9 @@ def create_course(
 
 
 def create_week(tool_input) -> tuple[dict[str, str], bool]:
+    rejected = _reject_written_links(tool_input)
+    if rejected is not None:
+        return rejected
     week_id = uuid4()
     try:
         week = Week(
@@ -263,6 +346,9 @@ def create_assignment(
     *,
     tz: tzinfo = UTC,
 ) -> tuple[dict[str, str], bool]:
+    rejected = _reject_written_links(tool_input)
+    if rejected is not None:
+        return rejected
     assignment_id = uuid4()
     try:
         week_id = tool_input["week_id"]
@@ -299,6 +385,9 @@ def create_assignment(
 
 
 def create_quiz(tool_input) -> tuple[dict[str, str], bool]:
+    rejected = _reject_written_links(tool_input)
+    if rejected is not None:
+        return rejected
     quiz_id = uuid4()
     try:
         quiz = Quiz(
@@ -315,6 +404,71 @@ def create_quiz(tool_input) -> tuple[dict[str, str], bool]:
         return {"content": str(e)}, True
     except KeyError as e:
         return {"content": f"Missing required fields {e}"}, True
+
+
+def find_resources(tool_input) -> tuple[dict, bool]:
+    if not isinstance(tool_input, dict):
+        return {"content": "Invalid find_resources input"}, True
+    query = tool_input.get("query") or ""
+    resource_type = tool_input.get("type")
+    if not isinstance(query, str):
+        return {"content": "query must be text"}, True
+    if resource_type is not None and not isinstance(resource_type, str):
+        return {"content": "type must be text"}, True
+    query = query.strip()
+    if isinstance(resource_type, str):
+        resource_type = resource_type.strip() or None
+    if resource_type is not None and resource_type not in RESOURCE_TYPES:
+        allowed = ", ".join(RESOURCE_TYPES)
+        return {"content": f"type must be one of: {allowed}"}, True
+
+    needle = query.casefold()
+    matches = []
+    for resource in usable_resources():
+        if resource_type is not None and resource.type.value != resource_type:
+            continue
+        if needle:
+            haystack = " ".join([resource.title, *resource.topics]).casefold()
+            if needle not in haystack:
+                continue
+        matches.append(
+            {
+                "id": str(resource.id),
+                "title": resource.title,
+                "type": resource.type.value,
+                "topics": list(resource.topics),
+            }
+        )
+    return {"resources": matches}, False
+
+
+def attach_resources(tool_input, user_id: UUID) -> tuple[dict, bool]:
+    try:
+        assignment_id = UUID(str(tool_input["assignment_id"]))
+        raw_ids = tool_input["resource_ids"]
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return {
+                "content": "resource_ids must be a non-empty list of resource ids"
+            }, True
+        resource_ids: list[UUID] = []
+        seen: set[UUID] = set()
+        for item in raw_ids:
+            resource_id = UUID(str(item))
+            if resource_id in seen:
+                continue
+            seen.add(resource_id)
+            resource_ids.append(resource_id)
+        owner_id = user_id if isinstance(user_id, UUID) else UUID(str(user_id))
+    except (KeyError, ValueError, TypeError, AttributeError) as e:
+        return {"content": f"Invalid attach_resources input: {e}"}, True
+    try:
+        attach_assignment_resources(assignment_id, resource_ids, owner_id)
+    except InvalidAssignmentError as e:
+        return {"content": str(e)}, True
+    return {
+        "assignment_id": str(assignment_id),
+        "resource_ids": [str(resource_id) for resource_id in resource_ids],
+    }, False
 
 
 def ask_user(tool_input) -> tuple[str, bool]:
