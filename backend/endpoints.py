@@ -98,6 +98,7 @@ from backend.models import (
     WeekOut,
 )
 from backend.passwords import hash_password, is_password_hash, verify_password
+from backend.resources import recheck_stale_assignment_resources
 
 
 @asynccontextmanager
@@ -885,8 +886,6 @@ def get_assignment(
     background_tasks: BackgroundTasks,
 ):
     detail = get_assignment_detail(assignment_id=assignment_id, user_id=user.id)
-    from backend.resources import recheck_stale_assignment_resources
-
     background_tasks.add_task(recheck_stale_assignment_resources, assignment_id)
     return detail
 

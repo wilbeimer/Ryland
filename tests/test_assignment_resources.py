@@ -165,8 +165,10 @@ def test_assignment_detail_returns_only_approved_ok_resources(client):
 def test_stale_recheck_runs_after_the_response(client, monkeypatch):
     assignment_id = _assignment()
     checked = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    fresh = datetime.now(UTC).isoformat()
     dead_id = str(uuid4())
     unknown_id = str(uuid4())
+    fresh_id = str(uuid4())
     _resource(
         dead_id,
         title="Old notes",
@@ -183,8 +185,17 @@ def test_stale_recheck_runs_after_the_response(client, monkeypatch):
         ok=1,
         last_checked=checked,
     )
+    _resource(
+        fresh_id,
+        title="Fresh notes",
+        url="https://example.com/fresh",
+        status="approved",
+        ok=1,
+        last_checked=fresh,
+    )
     _attach(assignment_id, dead_id)
     _attach(assignment_id, unknown_id)
+    _attach(assignment_id, fresh_id)
     calls = []
 
     def fake_check(url):
@@ -197,11 +208,12 @@ def test_stale_recheck_runs_after_the_response(client, monkeypatch):
     response = client.get(f"/assignments/{assignment_id}")
     assert response.status_code == 200
     returned = {item["id"] for item in response.json()["resources"]}
-    assert returned == {dead_id, unknown_id}
+    assert returned == {dead_id, unknown_id, fresh_id}
     assert set(calls) == {
         "https://example.com/old",
         "https://example.com/uncertain",
     }
+    assert "https://example.com/fresh" not in calls
 
     from backend import db
 
@@ -209,13 +221,15 @@ def test_stale_recheck_runs_after_the_response(client, monkeypatch):
         rows = {
             row["id"]: row
             for row in conn.execute(
-                "SELECT id, ok, last_checked FROM Resource WHERE id IN (?, ?)",
-                (dead_id, unknown_id),
+                "SELECT id, ok, last_checked FROM Resource WHERE id IN (?, ?, ?)",
+                (dead_id, unknown_id, fresh_id),
             ).fetchall()
         }
     assert rows[dead_id]["ok"] == 0
     assert rows[unknown_id]["ok"] == 1
-    for row in rows.values():
-        assert datetime.fromisoformat(row["last_checked"]) > datetime.fromisoformat(
-            checked
-        )
+    assert rows[fresh_id]["ok"] == 1
+    assert rows[fresh_id]["last_checked"] == fresh
+    for resource_id in (dead_id, unknown_id):
+        assert datetime.fromisoformat(
+            rows[resource_id]["last_checked"]
+        ) > datetime.fromisoformat(checked)
