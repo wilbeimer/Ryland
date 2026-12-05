@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +23,7 @@ RESOURCE_STATUSES = ("pending", "approved", "rejected")
 
 # Approved rows that passed the checker. Pending and rejected stay out.
 USABLE_RESOURCE_WHERE = "status = 'approved' AND ok = 1"
+RESOURCE_STALE_AFTER = timedelta(days=7)
 
 _CHECK_THREAD_LOCK = threading.Lock()
 _check_started = False
@@ -304,6 +305,110 @@ def _resource_from_row(row: sqlite3.Row) -> Resource:
     data = dict(row)
     data["topics"] = json.loads(data["topics"])
     return Resource.model_validate(data)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _is_stale(last_checked: str | None, now: datetime) -> bool:
+    if not last_checked:
+        return True
+    try:
+        checked = _as_utc(datetime.fromisoformat(last_checked))
+    except ValueError:
+        return True
+    return now - checked > RESOURCE_STALE_AFTER
+
+
+def _store_recheck(resource_id: str, outcome: str, checked_at: str) -> None:
+    """Persist a recheck. Unknown keeps a previously ok row usable."""
+    with db.get_conn() as conn:
+        if outcome == "dead":
+            conn.execute(
+                """
+                UPDATE Resource
+                SET ok = 0, last_checked = ?
+                WHERE id = ?
+                """,
+                (checked_at, resource_id),
+            )
+            return
+        if outcome == "unknown":
+            conn.execute(
+                """
+                UPDATE Resource
+                SET last_checked = ?
+                WHERE id = ?
+                """,
+                (checked_at, resource_id),
+            )
+            return
+        conn.execute(
+            """
+            UPDATE Resource
+            SET ok = 1, last_checked = ?
+            WHERE id = ?
+            """,
+            (checked_at, resource_id),
+        )
+
+
+def recheck_stale_assignment_resources(assignment_id) -> None:
+    """Recheck usable links for one assignment that are older than 7 days.
+
+    Meant to run after the response is sent. Dead is stored and drops out on
+    the next load. Unknown keeps the row ok and only refreshes last_checked.
+    """
+    now = datetime.now(UTC)
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT r.id, r.url, r.last_checked
+            FROM AssignmentResource ar
+            JOIN Resource r ON r.id = ar.resource_id
+            WHERE ar.assignment_id = ?
+              AND {USABLE_RESOURCE_WHERE}
+            """,
+            (str(assignment_id),),
+        ).fetchall()
+    checked_at = now.isoformat()
+    for row in rows:
+        if not _is_stale(row["last_checked"], now):
+            continue
+        result = check_link(row["url"])
+        _store_recheck(row["id"], result.outcome, checked_at)
+
+
+def resources_for_assignment(assignment_id) -> list[dict]:
+    """Usable catalog rows linked to an assignment, with URLs.
+
+    Only approved rows whose stored link check is ok are included. This does
+    not call the network.
+    """
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT r.id, r.title, r.url, r.type
+            FROM AssignmentResource ar
+            JOIN Resource r ON r.id = ar.resource_id
+            WHERE ar.assignment_id = ?
+              AND {USABLE_RESOURCE_WHERE}
+            ORDER BY r.title COLLATE NOCASE
+            """,
+            (str(assignment_id),),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "type": row["type"],
+            "url": row["url"],
+        }
+        for row in rows
+    ]
 
 
 def usable_resources() -> list[Resource]:

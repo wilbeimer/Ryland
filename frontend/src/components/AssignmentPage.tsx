@@ -134,6 +134,28 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
               {state.assignment.description}
             </p>
           </div>
+          {(state.assignment.resources?.length ?? 0) > 0 && (
+            <div className="assignment-page__resources">
+              <h2 className="assignment-page__description-label">Resources</h2>
+              <ul className="assignment-page__resource-list">
+                {state.assignment.resources?.map((resource) => (
+                  <li key={resource.id} className="assignment-page__resource">
+                    <a
+                      className="assignment-page__resource-link"
+                      href={resource.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {resource.title}
+                    </a>
+                    <span className="assignment-page__resource-type">
+                      {resource.type}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </article>
       )}
     </div>

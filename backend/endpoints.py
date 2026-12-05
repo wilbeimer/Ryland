@@ -66,8 +66,8 @@ from backend.exceptions import (
 from backend.mail import send_password_reset_email, send_verification_email
 from backend.models import (
     Assignment,
+    AssignmentDetailOut,
     AssignmentOut,
-    CalendarAssignmentOut,
     CalendarWeekOut,
     Course,
     CourseOut,
@@ -98,6 +98,7 @@ from backend.models import (
     WeekOut,
 )
 from backend.passwords import hash_password, is_password_hash, verify_password
+from backend.resources import recheck_stale_assignment_resources
 
 
 @asynccontextmanager
@@ -878,11 +879,15 @@ def add_assignment(
 
 
 # ASSIGNMENTS (by id)
-@app.get("/assignments/{assignment_id}", response_model=CalendarAssignmentOut)
+@app.get("/assignments/{assignment_id}", response_model=AssignmentDetailOut)
 def get_assignment(
-    user: Annotated[User, Depends(get_current_user)], assignment_id: UUID
+    user: Annotated[User, Depends(get_current_user)],
+    assignment_id: UUID,
+    background_tasks: BackgroundTasks,
 ):
-    return get_assignment_detail(assignment_id=assignment_id, user_id=user.id)
+    detail = get_assignment_detail(assignment_id=assignment_id, user_id=user.id)
+    background_tasks.add_task(recheck_stale_assignment_resources, assignment_id)
+    return detail
 
 
 # QUIZZES

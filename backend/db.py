@@ -1304,7 +1304,10 @@ def get_assignment_detail(assignment_id: UUID, user_id: UUID) -> dict:
             raise HTTPException(404, "Assignment not found")
         item = dict(row)
         item["rubric"] = json.loads(item["rubric"])
-        return item
+    from backend.resources import resources_for_assignment
+
+    item["resources"] = resources_for_assignment(assignment_id)
+    return item
 
 
 def ensure_seed_user() -> None:
