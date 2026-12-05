@@ -66,8 +66,8 @@ from backend.exceptions import (
 from backend.mail import send_password_reset_email, send_verification_email
 from backend.models import (
     Assignment,
+    AssignmentDetailOut,
     AssignmentOut,
-    CalendarAssignmentOut,
     CalendarWeekOut,
     Course,
     CourseOut,
@@ -878,7 +878,7 @@ def add_assignment(
 
 
 # ASSIGNMENTS (by id)
-@app.get("/assignments/{assignment_id}", response_model=CalendarAssignmentOut)
+@app.get("/assignments/{assignment_id}", response_model=AssignmentDetailOut)
 def get_assignment(
     user: Annotated[User, Depends(get_current_user)], assignment_id: UUID
 ):

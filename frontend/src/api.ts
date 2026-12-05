@@ -25,10 +25,20 @@ export type Assignment = {
   due_date: string
 }
 
+export type ResourceKind = 'youtube' | 'article' | 'docs' | 'book'
+
+export type AssignmentResource = {
+  id: string
+  title: string
+  type: ResourceKind
+  url: string
+}
+
 export type CalendarAssignment = Assignment & {
   course_id: string
   course_name: string
   course_color: string
+  resources?: AssignmentResource[]
 }
 
 export type CalendarWeek = {
@@ -160,16 +170,43 @@ function isAssignment(value: unknown): value is Assignment {
   )
 }
 
+function isResourceKind(value: unknown): value is ResourceKind {
+  return (
+    value === 'youtube' ||
+    value === 'article' ||
+    value === 'docs' ||
+    value === 'book'
+  )
+}
+
+function isAssignmentResource(value: unknown): value is AssignmentResource {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const resource = value as Record<string, unknown>
+  return (
+    typeof resource.id === 'string' &&
+    typeof resource.title === 'string' &&
+    isResourceKind(resource.type) &&
+    typeof resource.url === 'string'
+  )
+}
+
 function isCalendarAssignment(value: unknown): value is CalendarAssignment {
   if (!isAssignment(value)) {
     return false
   }
   const assignment = value as Record<string, unknown>
+  const resources = assignment.resources
+  const resourcesOk =
+    resources === undefined ||
+    (Array.isArray(resources) && resources.every(isAssignmentResource))
   return (
     typeof assignment.course_id === 'string' &&
     typeof assignment.course_name === 'string' &&
     typeof assignment.course_color === 'string' &&
-    HEX_COLOR_RE.test(assignment.course_color)
+    HEX_COLOR_RE.test(assignment.course_color) &&
+    resourcesOk
   )
 }
 

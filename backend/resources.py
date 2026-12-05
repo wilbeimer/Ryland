@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,6 +23,7 @@ RESOURCE_STATUSES = ("pending", "approved", "rejected")
 
 # Approved rows that passed the checker. Pending and rejected stay out.
 USABLE_RESOURCE_WHERE = "status = 'approved' AND ok = 1"
+RESOURCE_STALE_AFTER = timedelta(days=7)
 
 _CHECK_THREAD_LOCK = threading.Lock()
 _check_started = False
@@ -304,6 +305,79 @@ def _resource_from_row(row: sqlite3.Row) -> Resource:
     data = dict(row)
     data["topics"] = json.loads(data["topics"])
     return Resource.model_validate(data)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _is_stale(last_checked: str | None, now: datetime) -> bool:
+    if not last_checked:
+        return True
+    try:
+        checked = _as_utc(datetime.fromisoformat(last_checked))
+    except ValueError:
+        return True
+    return now - checked > RESOURCE_STALE_AFTER
+
+
+def _refresh_stale_link(row: sqlite3.Row, now: datetime) -> bool:
+    """Recheck a usable row whose last check is older than 7 days.
+
+    Dead is stored and dropped. Unknown is left unchanged and is not usable.
+    A fresh ok check updates ``last_checked`` and stays in the response.
+    """
+    if not _is_stale(row["last_checked"], now):
+        return True
+    result = check_link(row["url"])
+    if result.outcome == "unknown":
+        return False
+    with db.get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE Resource
+            SET ok = ?, last_checked = ?
+            WHERE id = ?
+            """,
+            (1 if result.ok else 0, now.isoformat(), row["id"]),
+        )
+    return result.ok
+
+
+def resources_for_assignment(assignment_id) -> list[dict]:
+    """Usable catalog rows linked to an assignment, with URLs.
+
+    Only approved rows whose link check is ok are included. A check older
+    than 7 days is refreshed first.
+    """
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT r.id, r.title, r.url, r.type, r.last_checked
+            FROM AssignmentResource ar
+            JOIN Resource r ON r.id = ar.resource_id
+            WHERE ar.assignment_id = ?
+              AND {USABLE_RESOURCE_WHERE}
+            ORDER BY r.title COLLATE NOCASE
+            """,
+            (str(assignment_id),),
+        ).fetchall()
+    now = datetime.now(UTC)
+    shown: list[dict] = []
+    for row in rows:
+        if not _refresh_stale_link(row, now):
+            continue
+        shown.append(
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "type": row["type"],
+                "url": row["url"],
+            }
+        )
+    return shown
 
 
 def usable_resources() -> list[Resource]:

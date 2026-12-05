@@ -412,6 +412,17 @@ class ResourceStatus(Enum):
     REJECTED = "rejected"
 
 
+class AssignmentResourceOut(BaseModel):
+    id: UUID
+    title: str
+    type: ResourceType
+    url: str
+
+
+class AssignmentDetailOut(CalendarAssignmentOut):
+    resources: list[AssignmentResourceOut] = Field(default_factory=list)
+
+
 class Resource(BaseModel):
     id: UUID
     title: str
