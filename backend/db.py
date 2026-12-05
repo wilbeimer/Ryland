@@ -257,6 +257,14 @@ def init_db():
                     status IN ('pending', 'approved', 'rejected')
                 ) DEFAULT 'pending'
             );
+
+            CREATE TABLE IF NOT EXISTS AssignmentResource (
+                assignment_id TEXT NOT NULL,
+                resource_id TEXT NOT NULL,
+                PRIMARY KEY (assignment_id, resource_id),
+                FOREIGN KEY (assignment_id) REFERENCES Assignment(id) ON DELETE CASCADE,
+                FOREIGN KEY (resource_id) REFERENCES Resource(id) ON DELETE CASCADE
+            );
             """)
         _ensure_user_columns(conn)
         _ensure_course_columns(conn)
@@ -691,6 +699,19 @@ def _hard_delete_user(conn: sqlite3.Connection, user_id: str) -> None:
     """
     conn.execute(
         """
+        DELETE FROM AssignmentResource
+        WHERE assignment_id IN (
+            SELECT a.id
+            FROM Assignment a
+            JOIN Week w ON a.week_id = w.id
+            JOIN Course c ON w.course_id = c.id
+            WHERE c.user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    conn.execute(
+        """
         DELETE FROM Quiz
         WHERE assignment_id IN (
             SELECT a.id
@@ -853,6 +874,18 @@ def delete_course_from_db(course_id: UUID, user_id: UUID) -> bool:
         if owned is None:
             return False
 
+        conn.execute(
+            """
+            DELETE FROM AssignmentResource
+            WHERE assignment_id IN (
+                SELECT a.id
+                FROM Assignment a
+                JOIN Week w ON a.week_id = w.id
+                WHERE w.course_id = ?
+            )
+            """,
+            (str(course_id),),
+        )
         conn.execute(
             """
             DELETE FROM Quiz
@@ -1158,6 +1191,69 @@ def get_owned_week(week_id: UUID, user_id: UUID):
         if not row:
             raise HTTPException(404, "Week not found")
         return row
+
+
+def attach_assignment_resources(
+    assignment_id: UUID,
+    resource_ids: list[UUID],
+    user_id: UUID,
+) -> None:
+    """Link usable resources to an assignment owned by ``user_id``.
+
+    A resource is usable when it is approved and its link check succeeded.
+    Raises InvalidAssignmentError for an assignment this user does not own,
+    or for any id that is missing or not usable. Nothing is linked in that case.
+    Re-linking a pair that is already stored is a no-op.
+    """
+    if not resource_ids:
+        raise InvalidAssignmentError(
+            "resource_ids must be a non-empty list of resource ids"
+        )
+    from backend.resources import USABLE_RESOURCE_WHERE
+
+    assignment_key = str(assignment_id)
+    owner_key = str(user_id)
+    wanted = [str(resource_id) for resource_id in resource_ids]
+    placeholders = ", ".join("?" for _ in wanted)
+    with get_conn() as conn:
+        owned = conn.execute(
+            """
+            SELECT a.id
+            FROM Assignment a
+            JOIN Week w ON a.week_id = w.id
+            JOIN Course c ON w.course_id = c.id
+            WHERE a.id = ?
+              AND c.user_id = ?
+            """,
+            (assignment_key, owner_key),
+        ).fetchone()
+        if owned is None:
+            raise InvalidAssignmentError("Assignment not found")
+        rows = conn.execute(
+            f"""
+            SELECT id
+            FROM Resource
+            WHERE id IN ({placeholders})
+              AND {USABLE_RESOURCE_WHERE}
+            """,
+            wanted,
+        ).fetchall()
+        usable = {row["id"] for row in rows}
+        bad = [resource_id for resource_id in wanted if resource_id not in usable]
+        if bad:
+            listed = ", ".join(bad)
+            raise InvalidAssignmentError(
+                "These resource ids are not usable: "
+                f"{listed}. Use find_resources and pass only ids it returns."
+            )
+        for resource_id in wanted:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO AssignmentResource (assignment_id, resource_id)
+                VALUES (?, ?)
+                """,
+                (assignment_key, resource_id),
+            )
 
 
 def get_owned_assignment(assignment_id: UUID, user_id: UUID):

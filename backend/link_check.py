@@ -75,12 +75,12 @@ def _http_url(url: str) -> bool:
 
 
 def _http_outcome(status_code: int) -> Outcome:
-    """2xx/3xx is ok. 404 and 410 are dead. 403, 429, and 5xx are unknown."""
+    """2xx/3xx is ok. 404 and 410 are dead. 403, 408, 429, and 5xx are unknown."""
     if 200 <= status_code < 400:
         return "ok"
     if status_code in {404, 410}:
         return "dead"
-    if status_code in {403, 429} or status_code >= 500:
+    if status_code in {403, 408, 429} or status_code >= 500:
         return "unknown"
     if 400 <= status_code < 500:
         return "dead"
@@ -88,12 +88,17 @@ def _http_outcome(status_code: int) -> Outcome:
 
 
 def _oembed_outcome(status_code: int) -> Outcome:
-    """oEmbed 200 is ok. 400, 401, and 404 mean the video is gone."""
+    """oEmbed 200 is ok. 400, 404, and 410 mean the video is gone.
+
+    401 is unknown, not ok. YouTube uses 401 both when embedding is disabled
+    and when the video is private, so treating it as ok would let a private
+    video into the usable catalog. Leave it unchecked and retry later.
+    """
     if status_code == 200:
         return "ok"
-    if status_code in {400, 401, 404, 410}:
+    if status_code in {400, 404, 410}:
         return "dead"
-    if status_code in {403, 429} or status_code >= 500:
+    if status_code in {401, 403, 408, 429} or status_code >= 500:
         return "unknown"
     return "unknown"
 
@@ -115,9 +120,11 @@ def _oembed_title(response: httpx.Response) -> str | None:
 def check_link(url: str) -> LinkStatus:
     """Classify ``url`` as ok, dead, or unknown.
 
-    Unknown covers 403, 429, 5xx, timeouts, and connection errors. Callers
-    should leave those rows unchecked so a later pass can retry. A YouTube
-    title is included only when oEmbed returns 200.
+    Unknown covers 401 from YouTube oEmbed, 403, 408, 429, 5xx, timeouts,
+    and connection errors. Callers should leave those rows unchecked so a
+    later pass can retry. A YouTube title is included only when oEmbed
+    returns 200. An oEmbed 401 is unknown because it covers both private
+    videos and videos with embedding disabled.
     """
     canonical = canonical_resource_url(url)
     if not _http_url(canonical):
@@ -132,7 +139,7 @@ def check_link(url: str) -> LinkStatus:
                 follow_redirects=True,
             )
             outcome = _oembed_outcome(response.status_code)
-            title = _oembed_title(response) if outcome == "ok" else None
+            title = _oembed_title(response) if response.status_code == 200 else None
             return LinkStatus(outcome=outcome, url=canonical, title=title)
         response = httpx.get(
             canonical,

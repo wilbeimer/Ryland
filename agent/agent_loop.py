@@ -12,10 +12,12 @@ from dotenv import load_dotenv
 from agent.tools import (
     TOOLS,
     ask_user,
+    attach_resources,
     create_assignment,
     create_course,
     create_quiz,
     create_week,
+    find_resources,
 )
 from backend.db import init_db
 
@@ -83,6 +85,10 @@ class Agent:
                 return create_assignment(tool_input, tz=self.due_tz)
             case "create_quiz":
                 return create_quiz(tool_input)
+            case "find_resources":
+                return find_resources(tool_input)
+            case "attach_resources":
+                return attach_resources(tool_input, self.user_id)
             case "ask_user":
                 return self.ask(tool_input)
             case _:
