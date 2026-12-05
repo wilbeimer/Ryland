@@ -323,39 +323,75 @@ def _is_stale(last_checked: str | None, now: datetime) -> bool:
     return now - checked > RESOURCE_STALE_AFTER
 
 
-def _refresh_stale_link(row: sqlite3.Row, now: datetime) -> bool:
-    """Recheck a usable row whose last check is older than 7 days.
-
-    Dead is stored and dropped. Unknown is left unchanged and is not usable.
-    A fresh ok check updates ``last_checked`` and stays in the response.
-    """
-    if not _is_stale(row["last_checked"], now):
-        return True
-    result = check_link(row["url"])
-    if result.outcome == "unknown":
-        return False
+def _store_recheck(resource_id: str, outcome: str, checked_at: str) -> None:
+    """Persist a recheck. Unknown keeps a previously ok row usable."""
     with db.get_conn() as conn:
+        if outcome == "dead":
+            conn.execute(
+                """
+                UPDATE Resource
+                SET ok = 0, last_checked = ?
+                WHERE id = ?
+                """,
+                (checked_at, resource_id),
+            )
+            return
+        if outcome == "unknown":
+            conn.execute(
+                """
+                UPDATE Resource
+                SET last_checked = ?
+                WHERE id = ?
+                """,
+                (checked_at, resource_id),
+            )
+            return
         conn.execute(
             """
             UPDATE Resource
-            SET ok = ?, last_checked = ?
+            SET ok = 1, last_checked = ?
             WHERE id = ?
             """,
-            (1 if result.ok else 0, now.isoformat(), row["id"]),
+            (checked_at, resource_id),
         )
-    return result.ok
+
+
+def recheck_stale_assignment_resources(assignment_id) -> None:
+    """Recheck usable links for one assignment that are older than 7 days.
+
+    Meant to run after the response is sent. Dead is stored and drops out on
+    the next load. Unknown keeps the row ok and only refreshes last_checked.
+    """
+    now = datetime.now(UTC)
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT r.id, r.url, r.last_checked
+            FROM AssignmentResource ar
+            JOIN Resource r ON r.id = ar.resource_id
+            WHERE ar.assignment_id = ?
+              AND {USABLE_RESOURCE_WHERE}
+            """,
+            (str(assignment_id),),
+        ).fetchall()
+    checked_at = now.isoformat()
+    for row in rows:
+        if not _is_stale(row["last_checked"], now):
+            continue
+        result = check_link(row["url"])
+        _store_recheck(row["id"], result.outcome, checked_at)
 
 
 def resources_for_assignment(assignment_id) -> list[dict]:
     """Usable catalog rows linked to an assignment, with URLs.
 
-    Only approved rows whose link check is ok are included. A check older
-    than 7 days is refreshed first.
+    Only approved rows whose stored link check is ok are included. This does
+    not call the network.
     """
     with db.get_conn() as conn:
         rows = conn.execute(
             f"""
-            SELECT r.id, r.title, r.url, r.type, r.last_checked
+            SELECT r.id, r.title, r.url, r.type
             FROM AssignmentResource ar
             JOIN Resource r ON r.id = ar.resource_id
             WHERE ar.assignment_id = ?
@@ -364,20 +400,15 @@ def resources_for_assignment(assignment_id) -> list[dict]:
             """,
             (str(assignment_id),),
         ).fetchall()
-    now = datetime.now(UTC)
-    shown: list[dict] = []
-    for row in rows:
-        if not _refresh_stale_link(row, now):
-            continue
-        shown.append(
-            {
-                "id": row["id"],
-                "title": row["title"],
-                "type": row["type"],
-                "url": row["url"],
-            }
-        )
-    return shown
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "type": row["type"],
+            "url": row["url"],
+        }
+        for row in rows
+    ]
 
 
 def usable_resources() -> list[Resource]:

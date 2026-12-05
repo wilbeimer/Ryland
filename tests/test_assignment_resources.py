@@ -162,35 +162,60 @@ def test_assignment_detail_returns_only_approved_ok_resources(client):
     ]
 
 
-def test_stale_dead_link_is_dropped_from_assignment(client, monkeypatch):
+def test_stale_recheck_runs_after_the_response(client, monkeypatch):
     assignment_id = _assignment()
-    stale_id = str(uuid4())
     checked = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    dead_id = str(uuid4())
+    unknown_id = str(uuid4())
     _resource(
-        stale_id,
+        dead_id,
         title="Old notes",
         url="https://example.com/old",
         status="approved",
         ok=1,
         last_checked=checked,
     )
-    _attach(assignment_id, stale_id)
+    _resource(
+        unknown_id,
+        title="Uncertain notes",
+        url="https://example.com/uncertain",
+        status="approved",
+        ok=1,
+        last_checked=checked,
+    )
+    _attach(assignment_id, dead_id)
+    _attach(assignment_id, unknown_id)
+    calls = []
 
     def fake_check(url):
-        return LinkStatus(outcome="dead", url=url)
+        calls.append(url)
+        outcome = "dead" if url.endswith("/old") else "unknown"
+        return LinkStatus(outcome=outcome, url=url)
 
     monkeypatch.setattr("backend.resources.check_link", fake_check)
 
     response = client.get(f"/assignments/{assignment_id}")
     assert response.status_code == 200
-    assert response.json()["resources"] == []
+    returned = {item["id"] for item in response.json()["resources"]}
+    assert returned == {dead_id, unknown_id}
+    assert set(calls) == {
+        "https://example.com/old",
+        "https://example.com/uncertain",
+    }
 
     from backend import db
 
     with db.get_conn() as conn:
-        row = conn.execute(
-            "SELECT ok, last_checked FROM Resource WHERE id = ?",
-            (stale_id,),
-        ).fetchone()
-    assert row["ok"] == 0
-    assert datetime.fromisoformat(row["last_checked"]) > datetime.fromisoformat(checked)
+        rows = {
+            row["id"]: row
+            for row in conn.execute(
+                "SELECT id, ok, last_checked FROM Resource WHERE id IN (?, ?)",
+                (dead_id, unknown_id),
+            ).fetchall()
+        }
+    assert rows[dead_id]["ok"] == 0
+    assert rows[unknown_id]["ok"] == 1
+    for row in rows.values():
+        assert datetime.fromisoformat(row["last_checked"]) > datetime.fromisoformat(
+            checked
+        )
