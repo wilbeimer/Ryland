@@ -15,6 +15,7 @@ import { ForgotPasswordPage } from './components/ForgotPasswordPage'
 import { GeneratePage } from './components/GeneratePage'
 import { NavBar, type NavLabel } from './components/NavBar'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
+import { AdminResourcesPage } from './components/AdminResourcesPage'
 import { SettingsPage } from './components/SettingsPage'
 import { SignInPage } from './components/SignInPage'
 import { SignUpPage } from './components/SignUpPage'
@@ -41,6 +42,7 @@ type View =
   | { kind: 'calendar' }
   | { kind: 'generate' }
   | { kind: 'settings' }
+  | { kind: 'review' }
   | { kind: 'course'; course: Course }
   | { kind: 'assignment'; assignmentId: string }
 
@@ -405,6 +407,12 @@ export default function App() {
       setRestoredNotice(null)
       writeDetailToUrl({})
       setView({ kind: 'settings' })
+    } else if (label === 'Review' && session.status === 'ready' && session.user.is_admin) {
+      userNavigatedRef.current = true
+      setDeletedNotice(null)
+      setRestoredNotice(null)
+      writeDetailToUrl({})
+      setView({ kind: 'review' })
     }
   }
 
@@ -548,7 +556,9 @@ export default function App() {
   const navActive: NavLabel =
     view.kind === 'generate'
       ? 'Generate'
-      : view.kind === 'calendar' ||
+      : view.kind === 'review'
+        ? 'Review'
+        : view.kind === 'calendar' ||
           (view.kind === 'assignment' && assignmentReturn.kind === 'calendar')
         ? 'Calendar'
         : view.kind === 'settings'
@@ -561,7 +571,11 @@ export default function App() {
         <div className="home__toolbar">
           <ThemeToggle theme={theme} onToggle={handleThemeToggle} />
         </div>
-        <NavBar active={navActive} onNavigate={handleNavigate} />
+        <NavBar
+          active={navActive}
+          onNavigate={handleNavigate}
+          showAdmin={session.user.is_admin === true}
+        />
         {view.kind === 'courses' && (
           <h1 ref={coursesHeadingRef} className="home__title" tabIndex={-1}>
             Courses
@@ -575,6 +589,11 @@ export default function App() {
         {view.kind === 'settings' && (
           <h1 className="home__title" tabIndex={-1}>
             Settings
+          </h1>
+        )}
+        {view.kind === 'review' && (
+          <h1 className="home__title" tabIndex={-1}>
+            Review
           </h1>
         )}
       </header>
@@ -617,6 +636,10 @@ export default function App() {
 
         {view.kind === 'calendar' && (
           <CalendarPage onSelectAssignment={handleSelectAssignment} />
+        )}
+
+        {view.kind === 'review' && session.user.is_admin && (
+          <AdminResourcesPage />
         )}
 
         {view.kind === 'settings' && (

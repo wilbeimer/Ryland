@@ -164,6 +164,15 @@ def _ensure_course_columns(conn: sqlite3.Connection) -> None:
         _backfill_course_start_dates(conn)
 
 
+def _ensure_resource_columns(conn: sqlite3.Connection) -> None:
+    """Remember which assignment an agent suggestion was made for."""
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(Resource)").fetchall()
+    }
+    if "suggested_assignment_id" not in columns:
+        conn.execute("ALTER TABLE Resource ADD COLUMN suggested_assignment_id TEXT")
+
+
 def init_db():
     with get_conn() as conn:
         conn.executescript("""
@@ -255,7 +264,8 @@ def init_db():
                 ok INTEGER NOT NULL CHECK (ok IN (0, 1)) DEFAULT 0,
                 status TEXT NOT NULL CHECK (
                     status IN ('pending', 'approved', 'rejected')
-                ) DEFAULT 'pending'
+                ) DEFAULT 'pending',
+                suggested_assignment_id TEXT
             );
 
             CREATE TABLE IF NOT EXISTS AssignmentResource (
@@ -268,6 +278,7 @@ def init_db():
             """)
         _ensure_user_columns(conn)
         _ensure_course_columns(conn)
+        _ensure_resource_columns(conn)
     # Insert seed rows unchecked so a down network cannot stall startup.
     # The check itself runs on a daemon thread (skipped under pytest).
     from backend.resources import load_seed_resources, schedule_resource_checks

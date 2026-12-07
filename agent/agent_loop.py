@@ -18,6 +18,8 @@ from agent.tools import (
     create_quiz,
     create_week,
     find_resources,
+    search_youtube,
+    suggest_resource,
 )
 from backend.db import init_db
 
@@ -87,6 +89,10 @@ class Agent:
                 return create_quiz(tool_input)
             case "find_resources":
                 return find_resources(tool_input)
+            case "search_youtube":
+                return search_youtube(tool_input)
+            case "suggest_resource":
+                return suggest_resource(tool_input, self.user_id)
             case "attach_resources":
                 return attach_resources(tool_input, self.user_id)
             case "ask_user":

@@ -77,6 +77,7 @@ from backend.models import (
     GenerateAnswersRequest,
     GenerateCourseRequest,
     GenerateJobOut,
+    PendingResourceOut,
     PublicQuizOut,
     Quiz,
     RequestAddAssignment,
@@ -98,7 +99,11 @@ from backend.models import (
     WeekOut,
 )
 from backend.passwords import hash_password, is_password_hash, verify_password
-from backend.resources import recheck_stale_assignment_resources
+from backend.resources import (
+    list_pending_resources,
+    recheck_stale_assignment_resources,
+    set_pending_resource_status,
+)
 
 
 @asynccontextmanager
@@ -472,13 +477,30 @@ def _run_generation_job(
         _update_job(job_id, mark_done=True)
 
 
+def _admin_usernames() -> set[str]:
+    raw = os.getenv("RYLAND_ADMIN_USERNAMES", "")
+    return {part.strip().casefold() for part in raw.split(",") if part.strip()}
+
+
+def _is_admin(user: User) -> bool:
+    username = (user.username or "").strip().casefold()
+    return bool(username) and username in _admin_usernames()
+
+
 def _user_out(user: User) -> UserOut:
     return UserOut(
         id=user.id,
         username=user.username or "",
         email=user.email,
         email_verified=user.email_verified,
+        is_admin=_is_admin(user),
     )
+
+
+def _require_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
+    if not _is_admin(user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
 
 
 # AUTH
@@ -580,6 +602,38 @@ def sign_out(
 @app.get("/auth/me", response_model=UserOut)
 def read_me(user: Annotated[User, Depends(get_current_user)]):
     return _user_out(user)
+
+
+@app.get("/admin/resources", response_model=list[PendingResourceOut])
+def list_admin_resources(
+    user: Annotated[User, Depends(_require_admin)],
+    status: str = "pending",
+):
+    if status != "pending":
+        raise HTTPException(
+            status_code=400, detail="Only pending resources can be listed"
+        )
+    return list_pending_resources()
+
+
+@app.post("/admin/resources/{resource_id}/approve")
+def approve_resource(
+    user: Annotated[User, Depends(_require_admin)],
+    resource_id: UUID,
+):
+    if not set_pending_resource_status(str(resource_id), "approved"):
+        raise HTTPException(status_code=404, detail="Pending resource not found")
+    return {"id": str(resource_id), "status": "approved"}
+
+
+@app.post("/admin/resources/{resource_id}/reject")
+def reject_resource(
+    user: Annotated[User, Depends(_require_admin)],
+    resource_id: UUID,
+):
+    if not set_pending_resource_status(str(resource_id), "rejected"):
+        raise HTTPException(status_code=404, detail="Pending resource not found")
+    return {"id": str(resource_id), "status": "rejected"}
 
 
 @app.delete("/auth/account", status_code=204)
