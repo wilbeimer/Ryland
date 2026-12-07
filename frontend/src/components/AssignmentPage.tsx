@@ -1,5 +1,19 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { fetchAssignment, type CalendarAssignment } from '../api'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react'
+import {
+  ApiError,
+  createSubmission,
+  fetchAssignment,
+  fetchSubmissions,
+  type CalendarAssignment,
+  type Submission,
+} from '../api'
 import './AssignmentPage.css'
 
 type AssignmentPageProps = {
@@ -27,27 +41,66 @@ function formatDueDate(iso: string): string {
   })
 }
 
+function earlierLabel(count: number): string {
+  return count === 1
+    ? '1 earlier submission'
+    : `${count} earlier submissions`
+}
+
+function errorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    return error.detail
+  }
+  if (error instanceof Error) {
+    return error.message
+  }
+  return fallback
+}
+
 export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [retryToken, setRetryToken] = useState(0)
+  const [submissions, setSubmissions] = useState<Submission[] | null>(null)
+  const [submissionsError, setSubmissionsError] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const submissionId = useId()
+  const submissionHeadingId = `${submissionId}-heading`
 
   useEffect(() => {
     let cancelled = false
 
     fetchAssignment(assignmentId)
       .then((assignment) => {
-        if (!cancelled) {
-          setState({ status: 'ready', assignment })
+        if (cancelled) {
+          return
         }
+        setState({ status: 'ready', assignment })
+        if (assignment.type !== 'text') {
+          return
+        }
+        fetchSubmissions(assignmentId)
+          .then((rows) => {
+            if (!cancelled) {
+              setSubmissions(rows)
+            }
+          })
+          .catch((error: unknown) => {
+            if (!cancelled) {
+              setSubmissionsError(
+                errorText(error, 'Failed to load submissions'),
+              )
+            }
+          })
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          const message =
-            error instanceof Error
-              ? error.message
-              : 'Failed to load assignment'
-          setState({ status: 'error', message })
+          setState({
+            status: 'error',
+            message: errorText(error, 'Failed to load assignment'),
+          })
         }
       })
 
@@ -55,6 +108,39 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
       cancelled = true
     }
   }, [assignmentId, retryToken])
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const text = draft.trim()
+    if (!text || submitting) {
+      return
+    }
+    setSubmitting(true)
+    setSubmitError(null)
+    try {
+      const created = await createSubmission(assignmentId, text)
+      setDraft('')
+      try {
+        const rows = await fetchSubmissions(assignmentId)
+        if (rows.some((row) => row.id === created.id)) {
+          setSubmissions(rows)
+        } else {
+          setSubmissions([created, ...rows])
+        }
+        setSubmissionsError(null)
+      } catch (error: unknown) {
+        setSubmissions((current) => [
+          created,
+          ...(current ?? []).filter((row) => row.id !== created.id),
+        ])
+        setSubmissionsError(errorText(error, 'Failed to load submissions'))
+      }
+    } catch (error: unknown) {
+      setSubmitError(errorText(error, 'Failed to submit'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   useEffect(() => {
     if (state.status === 'ready') {
@@ -84,6 +170,10 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
             className="assignment-page__retry"
             onClick={() => {
               setState({ status: 'loading' })
+              setSubmissions(null)
+              setSubmissionsError(null)
+              setDraft('')
+              setSubmitError(null)
               setRetryToken((token) => token + 1)
             }}
           >
@@ -155,6 +245,67 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
                 ))}
               </ul>
             </div>
+          )}
+          {state.assignment.type === 'text' && (
+            <section className="assignment-page__submission">
+              <h2
+                id={submissionHeadingId}
+                className="assignment-page__description-label"
+              >
+                Your submission
+              </h2>
+              <form
+                className="assignment-page__submission-form"
+                onSubmit={handleSubmit}
+              >
+                <textarea
+                  id={`${submissionId}-text`}
+                  className="assignment-page__textarea"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  maxLength={20000}
+                  rows={6}
+                  aria-labelledby={submissionHeadingId}
+                />
+                <button
+                  type="submit"
+                  className="assignment-page__submit"
+                  disabled={submitting || draft.trim() === ''}
+                >
+                  Submit
+                </button>
+              </form>
+              {submitError && (
+                <p className="assignment-page__submit-error" role="alert">
+                  {submitError}
+                </p>
+              )}
+              {submissionsError && (
+                <p className="assignment-page__submit-error" role="alert">
+                  {submissionsError}
+                </p>
+              )}
+              {submissions === null && !submissionsError && (
+                <p className="assignment-page__submission-meta" role="status">
+                  Loading your submission…
+                </p>
+              )}
+              {submissions && submissions.length > 0 && (
+                <div className="assignment-page__latest">
+                  <p className="assignment-page__latest-text">
+                    {submissions[0].content?.text ?? ''}
+                  </p>
+                  <p className="assignment-page__submission-meta">
+                    Submitted {formatDueDate(submissions[0].submission_time)}
+                  </p>
+                  {submissions.length > 1 && (
+                    <p className="assignment-page__submission-meta">
+                      {earlierLabel(submissions.length - 1)}
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
           )}
         </article>
       )}
