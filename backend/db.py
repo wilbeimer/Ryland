@@ -24,10 +24,11 @@ from backend.exceptions import (
     InvalidAssignmentError,
     InvalidCourseError,
     InvalidQuizError,
+    InvalidSubmissionError,
     InvalidUserError,
     InvalidWeekError,
 )
-from backend.models import Assignment, Course, Quiz, User, Week
+from backend.models import Assignment, Course, Quiz, Submission, User, Week
 
 SEED_USER_ID = "00000000-0000-0000-0000-000000000001"
 SEED_USERNAME = "test"
@@ -229,6 +230,19 @@ def init_db():
                 FOREIGN KEY (week_id) REFERENCES Week(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_assignment_week ON Assignment(week_id);
+
+            CREATE TABLE IF NOT EXISTS Submission (
+                id TEXT PRIMARY KEY,
+                assignment_id TEXT NOT NULL,
+                submission_time TEXT NOT NULL CHECK (
+                    julianday(submission_time) IS NOT NULL
+                ),
+                content TEXT NOT NULL CHECK (json_valid(content)),
+                grade REAL,
+                FOREIGN KEY (assignment_id) REFERENCES Assignment(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_submission_assignment
+            ON Submission(assignment_id, submission_time);
 
             CREATE TABLE IF NOT EXISTS Quiz (
                 id TEXT PRIMARY KEY,
@@ -712,6 +726,19 @@ def _hard_delete_user(conn: sqlite3.Connection, user_id: str) -> None:
     )
     conn.execute(
         """
+        DELETE FROM Submission
+        WHERE assignment_id IN (
+            SELECT a.id
+            FROM Assignment a
+            JOIN Week w ON a.week_id = w.id
+            JOIN Course c ON w.course_id = c.id
+            WHERE c.user_id = ?
+        )
+        """,
+        (user_id,),
+    )
+    conn.execute(
+        """
         DELETE FROM Quiz
         WHERE assignment_id IN (
             SELECT a.id
@@ -856,9 +883,10 @@ def get_week_schedule_context(week_id: UUID) -> dict | None:
 
 
 def delete_course_from_db(course_id: UUID, user_id: UUID) -> bool:
-    """Delete a course owned by user_id, including weeks/assignments/quizzes.
+    """Delete a course owned by user_id, including its weeks and assignments.
 
-    Explicit cleanup (not only FK CASCADE) so SQLite stays consistent even when
+    Submissions and quizzes are removed with those assignments. Explicit
+    cleanup (not only FK CASCADE) so SQLite stays consistent even when
     PRAGMA foreign_keys is off, which is the default for this codebase.
     """
     with get_conn() as conn:
@@ -877,6 +905,18 @@ def delete_course_from_db(course_id: UUID, user_id: UUID) -> bool:
         conn.execute(
             """
             DELETE FROM AssignmentResource
+            WHERE assignment_id IN (
+                SELECT a.id
+                FROM Assignment a
+                JOIN Week w ON a.week_id = w.id
+                WHERE w.course_id = ?
+            )
+            """,
+            (str(course_id),),
+        )
+        conn.execute(
+            """
+            DELETE FROM Submission
             WHERE assignment_id IN (
                 SELECT a.id
                 FROM Assignment a
@@ -1030,6 +1070,53 @@ def get_assignments(week_id: UUID) -> list[dict]:
             item["rubric"] = json.loads(item["rubric"])
             result.append(item)
         return result
+
+
+def add_submission_to_db(submission: Submission) -> str:
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO Submission (
+                    id,
+                    assignment_id,
+                    submission_time,
+                    content,
+                    grade
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    str(submission.id),
+                    str(submission.assignment_id),
+                    submission.submission_time.isoformat(),
+                    json.dumps(submission.content),
+                    submission.grade,
+                ),
+            )
+            return str(submission.id)
+    except sqlite3.IntegrityError as e:
+        raise InvalidSubmissionError("Invalid data for submission") from e
+
+
+def get_submissions(assignment_id: UUID) -> list[dict]:
+    """Submissions for one assignment, newest first."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, assignment_id, submission_time, content, grade
+            FROM Submission
+            WHERE assignment_id=?
+            ORDER BY submission_time DESC, rowid DESC
+            """,
+            (str(assignment_id),),
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["content"] = json.loads(item["content"])
+        result.append(item)
+    return result
 
 
 def _parse_due_for_calendar(value: str) -> datetime | None:

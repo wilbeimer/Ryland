@@ -41,6 +41,14 @@ export type CalendarAssignment = Assignment & {
   resources?: AssignmentResource[]
 }
 
+export type Submission = {
+  id: string
+  assignment_id: string
+  submission_time: string
+  content: { text: string } | null
+  grade: number | null
+}
+
 export type CalendarWeek = {
   start_date: string
   end_date: string
@@ -76,7 +84,11 @@ export type GenerateAnswersRequest = {
   answers: string[]
 }
 
-import { getAuthToken, setAuthToken } from './session'
+import {
+  clearSubmissionDrafts,
+  getAuthToken,
+  setAuthToken,
+} from './session'
 
 export class ApiError extends Error {
   readonly status: number
@@ -189,6 +201,26 @@ function isAssignmentResource(value: unknown): value is AssignmentResource {
     typeof resource.title === 'string' &&
     isResourceKind(resource.type) &&
     typeof resource.url === 'string'
+  )
+}
+
+function isSubmission(value: unknown): value is Submission {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const row = value as Record<string, unknown>
+  const content = row.content
+  const contentOk =
+    content === null ||
+    (typeof content === 'object' &&
+      content !== null &&
+      typeof (content as Record<string, unknown>).text === 'string')
+  return (
+    typeof row.id === 'string' &&
+    typeof row.assignment_id === 'string' &&
+    typeof row.submission_time === 'string' &&
+    contentOk &&
+    (row.grade === null || typeof row.grade === 'number')
   )
 }
 
@@ -443,6 +475,48 @@ export async function fetchAssignment(
   const data: unknown = await response.json()
   if (!isCalendarAssignment(data)) {
     throw new Error('Failed to load assignment (unexpected response)')
+  }
+
+  return data
+}
+
+export async function fetchSubmissions(
+  assignmentId: string,
+): Promise<Submission[]> {
+  const response = await apiFetch(
+    `${API_BASE}/assignments/${encodeURIComponent(assignmentId)}/submissions`,
+  )
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
+  }
+
+  const data: unknown = await response.json()
+  if (!Array.isArray(data) || !data.every(isSubmission)) {
+    throw new Error('Failed to load submissions (unexpected response)')
+  }
+
+  return data
+}
+
+export async function createSubmission(
+  assignmentId: string,
+  text: string,
+): Promise<Submission> {
+  const response = await apiFetch(
+    `${API_BASE}/assignments/${encodeURIComponent(assignmentId)}/submissions`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    },
+  )
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
+  }
+
+  const data: unknown = await response.json()
+  if (!isSubmission(data)) {
+    throw new Error('Failed to submit (unexpected response)')
   }
 
   return data
@@ -801,6 +875,7 @@ export async function deleteAccount(password: string): Promise<void> {
   }
   setAuthToken(null)
   setStoredActiveJobId(null)
+  clearSubmissionDrafts()
 }
 
 export async function signOut(): Promise<void> {
@@ -808,6 +883,7 @@ export async function signOut(): Promise<void> {
     await apiFetch(`${API_BASE}/auth/signout`, { method: 'POST' })
   } finally {
     setAuthToken(null)
+    clearSubmissionDrafts()
   }
 }
 

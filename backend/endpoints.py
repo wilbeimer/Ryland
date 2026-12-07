@@ -4,7 +4,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -33,6 +33,7 @@ from backend.db import (
     add_assignment_to_db,
     add_course_to_db,
     add_quiz_to_db,
+    add_submission_to_db,
     add_week_to_db,
     create_account,
     delete_course_from_db,
@@ -44,6 +45,7 @@ from backend.db import (
     get_owned_course,
     get_owned_week,
     get_quiz,
+    get_submissions,
     get_user_by_email,
     get_user_by_username,
     get_week_schedule_context,
@@ -61,6 +63,7 @@ from backend.exceptions import (
     InvalidAssignmentError,
     InvalidCourseError,
     InvalidQuizError,
+    InvalidSubmissionError,
     InvalidWeekError,
 )
 from backend.mail import send_password_reset_email, send_verification_email
@@ -82,6 +85,7 @@ from backend.models import (
     RequestAddAssignment,
     RequestAddCourse,
     RequestAddQuiz,
+    RequestAddSubmission,
     RequestAddWeek,
     RequestPatchCourse,
     ResetPasswordOut,
@@ -90,6 +94,7 @@ from backend.models import (
     SignInRequest,
     SignUpOut,
     SignUpRequest,
+    Submission,
     User,
     UserOut,
     VerifyEmailOut,
@@ -888,6 +893,45 @@ def get_assignment(
     detail = get_assignment_detail(assignment_id=assignment_id, user_id=user.id)
     background_tasks.add_task(recheck_stale_assignment_resources, assignment_id)
     return detail
+
+
+# SUBMISSIONS
+@app.post(
+    "/assignments/{assignment_id}/submissions",
+    status_code=201,
+    response_model=Submission,
+)
+def add_submission(
+    user: Annotated[User, Depends(get_current_user)],
+    assignment_id: UUID,
+    body: RequestAddSubmission,
+):
+    get_owned_assignment(assignment_id=assignment_id, user_id=user.id)
+    submission = Submission(
+        id=uuid4(),
+        assignment_id=assignment_id,
+        submission_time=datetime.now(UTC),
+        content={"text": body.text},
+        grade=None,
+    )
+    try:
+        add_submission_to_db(submission)
+    except InvalidSubmissionError:
+        logger.exception("Constraint violation creating submission")
+        raise HTTPException(status_code=422, detail="Invalid submission data")
+    return submission
+
+
+@app.get(
+    "/assignments/{assignment_id}/submissions",
+    response_model=list[Submission],
+)
+def list_submissions(
+    user: Annotated[User, Depends(get_current_user)],
+    assignment_id: UUID,
+):
+    get_owned_assignment(assignment_id=assignment_id, user_id=user.id)
+    return get_submissions(assignment_id)
 
 
 # QUIZZES

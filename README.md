@@ -44,6 +44,7 @@ It is also a place to try agentic planning: one model, a narrow set of tools, an
 - Quizzes with short-answer and multiple-choice questions
 - Public quiz responses that omit correct answers
 - Ownership checks so each user only sees their own courses
+- Text submissions saved on an assignment, one row per attempt
 - Username and password sign-in, with email used only to confirm the account
 - Password reset by email, which also sends the username
 - Account deletion with a 30-day window to restore it by signing in again
@@ -89,7 +90,7 @@ A course belongs to a user. A week belongs to a course, and week numbers are uni
 
 Sign-in uses a username and password. Email is collected at sign-up and is only used to confirm the account. A signed-in request sends `Authorization: Bearer <token>`. The token is an opaque session stored in SQLite.
 
-Deleting an account sets `deleted_at` and revokes every session. The username and email stay reserved, and courses stay in the database. Signing in within 30 days clears `deleted_at` and returns `restored: true`. The next API startup permanently deletes accounts older than that, including their courses, weeks, assignments, and quizzes.
+Deleting an account sets `deleted_at` and revokes every session. The username and email stay reserved, and courses stay in the database. Signing in within 30 days clears `deleted_at` and returns `restored: true`. The next API startup permanently deletes accounts older than that, including their courses, weeks, assignments, submissions, and quizzes.
 
 ---
 
@@ -268,12 +269,16 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 | `POST` | `/weeks/{week_id}/assignments` | `type`, `name`, `description`, `rubric`, `due_date` | `201` `{"id"}` |
 | `GET` | `/assignments/{assignment_id}/quiz` | | `200` quiz without correct answers |
 | `POST` | `/assignments/{assignment_id}/quiz` | `time_limit`, `questions` | `201` `{"id"}` |
+| `POST` | `/assignments/{assignment_id}/submissions` | `text` | `201` submission. A later submit adds another row. |
+| `GET` | `/assignments/{assignment_id}/submissions` | | `200` that assignment's submissions, newest first |
 
 `week_number` starts at 1. Two weeks in the same course cannot share a number.
 
 `type` is `text` or `quiz`. `due_date` is an ISO 8601 datetime. `rubric` is a JSON object. The agent writes rubrics as `{ "criteria": [{ "name", "description", "points" }] }`. The API stores whatever object it receives, as long as it is valid JSON.
 
 `time_limit` is a duration. The database stores it as a positive number of seconds. Each question has `question_type` (`short answer` or `multiple choice`), `prompt`, and `correct_answer`. Multiple-choice questions also include `options`. `GET` quiz responses drop `correct_answer`.
+
+`POST /assignments/{assignment_id}/submissions` takes `text`. Blank text is rejected. Text is stripped and stored as `content: {"text": "..."}`, at most 20,000 characters. `grade` stays null. `GET` returns those rows newest first. An assignment the signed-in user does not own is `404` on both routes.
 
 ### Errors
 
@@ -284,7 +289,7 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 | `403` | The account exists but the email is not confirmed yet |
 | `404` | The course, week, assignment, quiz, or generation job is missing, or it belongs to another user |
 | `409` | A week with that number already exists on the course, a course build is already in progress, or the username or email is already registered |
-| `422` | The row violates a database constraint (empty name, invalid type, bad date, non-positive quiz time limit, invalid JSON), or a generate field is missing, blank, or not a real IANA timezone |
+| `422` | The row violates a database constraint (empty name, invalid type, bad date, non-positive quiz time limit, invalid JSON), submission text is blank or longer than 20,000 characters, or a generate field is missing, blank, or not a real IANA timezone |
 
 ---
 
@@ -349,6 +354,7 @@ Active development. What works today:
 - A tool-calling agent that fills those tables from a learning goal
 - `POST /courses/generate` to start that agent from a page, plus a status poll
 - A read/write HTTP API scoped to the signed-in user
+- Submission storage: each attempt is a new row, and `grade` stays empty
 - Username/password sign-in, email confirmation, and password reset over SMTP (or the API console when SMTP is unset)
 - CORS for a local Vite origin
 - A TypeScript courses home page that lists courses from the API
@@ -358,7 +364,7 @@ Active development. What works today:
 Not built yet:
 
 - OAuth and rate limiting
-- A grading pipeline (`Submission` is modeled in `backend/models.py` and has no table or routes)
+- Grading (submission text is stored; nothing scores a submission yet)
 - Course detail / generate / assignment pages beyond the home list
 - Retrieval over external learning resources
 
@@ -373,7 +379,8 @@ Not built yet:
 - [x] HTTP course generation (job id and status poll)
 - [x] GitHub Actions CI
 - [x] User authentication (username, password, email confirmation)
-- [ ] Submission storage and grading
+- [x] Submission storage
+- [ ] Grading
 - [x] Courses home frontend
 - [ ] Course detail and generate UI
 - [ ] Resource retrieval
