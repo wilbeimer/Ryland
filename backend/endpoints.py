@@ -906,8 +906,7 @@ def add_submission(
     assignment_id: UUID,
     body: RequestAddSubmission,
 ):
-    if not get_owned_assignment(assignment_id=assignment_id, user_id=user.id):
-        raise HTTPException(401, "Access denied to assignment")
+    get_owned_assignment(assignment_id=assignment_id, user_id=user.id)
     submission = Submission(
         id=uuid4(),
         assignment_id=assignment_id,
@@ -931,8 +930,7 @@ def list_submissions(
     user: Annotated[User, Depends(get_current_user)],
     assignment_id: UUID,
 ):
-    if not get_owned_assignment(assignment_id=assignment_id, user_id=user.id):
-        raise HTTPException(401, "Access denied to assignment")
+    get_owned_assignment(assignment_id=assignment_id, user_id=user.id)
     return get_submissions(assignment_id)
 
 

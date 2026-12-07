@@ -41,6 +41,41 @@ function formatDueDate(iso: string): string {
   })
 }
 
+const DRAFT_PREFIX = 'ryland-submission-draft:'
+
+function draftStorageKey(assignmentId: string): string {
+  return `${DRAFT_PREFIX}${assignmentId}`
+}
+
+function readSubmissionDraft(assignmentId: string): string {
+  try {
+    return localStorage.getItem(draftStorageKey(assignmentId)) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function writeSubmissionDraft(assignmentId: string, text: string): void {
+  try {
+    if (text) {
+      localStorage.setItem(draftStorageKey(assignmentId), text)
+    } else {
+      localStorage.removeItem(draftStorageKey(assignmentId))
+    }
+  } catch {
+    // localStorage may be unavailable
+  }
+}
+
+function isSubmissionLate(submittedAt: string, dueAt: string): boolean {
+  const submitted = new Date(submittedAt).getTime()
+  const due = new Date(dueAt).getTime()
+  if (Number.isNaN(submitted) || Number.isNaN(due)) {
+    return false
+  }
+  return submitted > due
+}
+
 function earlierLabel(count: number): string {
   return count === 1
     ? '1 earlier submission'
@@ -62,7 +97,7 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
   const [retryToken, setRetryToken] = useState(0)
   const [submissions, setSubmissions] = useState<Submission[] | null>(null)
   const [submissionsError, setSubmissionsError] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState(() => readSubmissionDraft(assignmentId))
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
@@ -153,6 +188,7 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
     try {
       const created = await createSubmission(assignmentId, text)
       setDraft('')
+      writeSubmissionDraft(assignmentId, '')
       try {
         const rows = await fetchSubmissions(assignmentId)
         if (rows.some((row) => row.id === created.id)) {
@@ -210,7 +246,6 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
               setState({ status: 'loading' })
               setSubmissions(null)
               setSubmissionsError(null)
-              setDraft('')
               setSubmitError(null)
               setNotice('')
               setRetryToken((token) => token + 1)
@@ -305,7 +340,11 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
                   id={`${submissionId}-text`}
                   className="assignment-page__textarea"
                   value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
+                  onChange={(event) => {
+                    const next = event.target.value
+                    setDraft(next)
+                    writeSubmissionDraft(assignmentId, next)
+                  }}
                   maxLength={20000}
                   rows={6}
                   aria-labelledby={submissionHeadingId}
@@ -344,6 +383,10 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
                   </p>
                   <p className="assignment-page__submission-meta">
                     Submitted {formatDueDate(submissions[0].submission_time)}
+                    {isSubmissionLate(
+                      submissions[0].submission_time,
+                      state.assignment.due_date,
+                    ) && <span className="assignment-page__late">Late</span>}
                   </p>
                   {submissions.length > 1 && (
                     <p className="assignment-page__submission-meta">

@@ -6,6 +6,7 @@ import { AssignmentPage } from './AssignmentPage'
 
 describe('AssignmentPage', () => {
   afterEach(() => {
+    localStorage.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -141,8 +142,62 @@ describe('AssignmentPage', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Submission saved')
     })
     expect(screen.getByText(/Submitted /)).toBeInTheDocument()
+    expect(screen.getByText('Late')).toBeInTheDocument()
     expect(screen.getByText('1 earlier submission')).toBeInTheDocument()
+    expect(localStorage.getItem('ryland-submission-draft:a1')).toBeNull()
     expect(posted).toEqual(['A short proof.'])
     expect(field).toHaveValue('')
+  })
+
+  it('announces a failed submit and keeps the draft', async () => {
+    mockApi([
+      (url) =>
+        url.pathname === '/api/assignments/a1'
+          ? {
+              body: {
+                id: 'a1',
+                type: 'text',
+                name: 'Alg essay',
+                description: 'Write a short proof.',
+                rubric: {},
+                due_date: '2026-03-04T23:59:00-05:00',
+                course_id: 'c1',
+                course_name: 'Algebra',
+                course_color: '#e5446d',
+              },
+            }
+          : null,
+      (url, init) => {
+        if (url.pathname !== '/api/assignments/a1/submissions') {
+          return null
+        }
+        if (init?.method === 'POST') {
+          return { status: 500, body: { detail: 'Could not save' } }
+        }
+        return { body: [] }
+      },
+    ])
+
+    const user = userEvent.setup()
+    render(<AssignmentPage assignmentId="a1" onBack={() => undefined} />)
+
+    const field = await screen.findByRole('textbox', {
+      name: 'Your submission',
+    })
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Loading your submission…'),
+      ).not.toBeInTheDocument()
+    })
+    await user.type(field, 'A short proof.')
+    await user.click(screen.getByRole('button', { name: 'Submit' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Could not save')
+    })
+    expect(field).toHaveValue('A short proof.')
+    expect(localStorage.getItem('ryland-submission-draft:a1')).toBe(
+      'A short proof.',
+    )
   })
 })

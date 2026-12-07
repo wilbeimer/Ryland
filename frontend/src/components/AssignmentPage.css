@@ -272,6 +272,12 @@
   line-height: 1.35;
 }
 
+.assignment-page__late {
+  margin-left: 8px;
+  color: var(--color-status-warning);
+  font-size: 14px;
+}
+
 .assignment-page__latest {
   display: flex;
   flex-direction: column;
