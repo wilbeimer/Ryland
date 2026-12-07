@@ -191,12 +191,18 @@ def catalog_app():
 
 
 class _Stream:
-    def __init__(self, status_code: int, headers: dict | None = None):
+    def __init__(
+        self,
+        status_code: int,
+        headers: dict | None = None,
+        title: str = "Notes",
+    ):
         self.status_code = status_code
         self.headers = headers or {}
+        self._body = f"<html><title>{title}</title></html>".encode()
 
     def iter_bytes(self):
-        yield b"<html><title>Notes</title></html>"
+        yield self._body
 
     def __enter__(self):
         return self
@@ -213,16 +219,42 @@ def test_suggested_link_rejects_private_ip_and_redirect(monkeypatch):
             ipaddress.ip_address(host)
             ip = host
         except ValueError:
-            ip = "93.184.216.34" if host == "public.example" else "10.1.2.3"
+            ip = (
+                "93.184.216.34"
+                if host in {"public.example", "docs.example"}
+                else "10.1.2.3"
+            )
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0))]
 
+    pages = {
+        "https://public.example/start": _Stream(
+            302, {"location": "http://10.0.0.5/hidden"}
+        ),
+        "https://docs.example/topics/auth/": _Stream(200, title="Authentication - MDN"),
+        "https://docs.example/django": _Stream(
+            200, title="Handling not found errors in Django"
+        ),
+        "https://docs.example/status-codes": _Stream(
+            200, title="HTTP 404 vs 410 explained"
+        ),
+        "https://docs.example/missing": _Stream(200, title="404 Not Found"),
+        "https://docs.example/gone": _Stream(200, title="Page not found"),
+        "https://docs.example/docs": _Stream(
+            302, {"location": "https://docs.example/login?next=/docs"}
+        ),
+        "https://docs.example/login?next=/docs": _Stream(200, title="Sign in"),
+        "https://docs.example/app": _Stream(
+            302, {"location": "https://docs.example/accounts/login"}
+        ),
+        "https://docs.example/accounts/login": _Stream(200, title="Sign in"),
+    }
     fetched: list[str] = []
 
     def fake_stream(method, url, **kwargs):
         assert method == "GET"
         assert kwargs["follow_redirects"] is False
         fetched.append(url)
-        return _Stream(302, {"location": "http://10.0.0.5/hidden"})
+        return pages[url]
 
     monkeypatch.setattr("backend.link_check.socket.getaddrinfo", fake_getaddrinfo)
     monkeypatch.setattr("backend.link_check.httpx.stream", fake_stream)
@@ -234,3 +266,19 @@ def test_suggested_link_rejects_private_ip_and_redirect(monkeypatch):
     redirected = check_suggested_link("https://public.example/start")
     assert redirected.outcome == "dead"
     assert fetched == ["https://public.example/start"]
+
+    docs = check_suggested_link("https://docs.example/topics/auth/")
+    assert docs.outcome == "ok"
+    lesson = check_suggested_link("https://docs.example/django")
+    assert lesson.outcome == "ok"
+    status_codes = check_suggested_link("https://docs.example/status-codes")
+    assert status_codes.outcome == "ok"
+    soft = check_suggested_link("https://docs.example/missing")
+    assert soft.outcome == "dead"
+    missing_page = check_suggested_link("https://docs.example/gone")
+    assert missing_page.outcome == "dead"
+
+    login = check_suggested_link("https://docs.example/docs")
+    assert login.outcome == "dead"
+    accounts = check_suggested_link("https://docs.example/app")
+    assert accounts.outcome == "dead"

@@ -162,9 +162,15 @@ _SUGGEST_TIMEOUT_SECONDS = 10.0
 _SUGGEST_MAX_REDIRECTS = 5
 _SUGGEST_MAX_BODY_BYTES = 256 * 1024
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
-_LOGIN_PATH_MARKERS = ("login", "signin", "sign-in", "auth")
-_SOFT_404_TITLE_MARKERS = ("page not found", "not found", "404")
+# Whole path segments only. "accounts/login" matches because "login" is a segment.
+_LOGIN_PATH_SEGMENTS = frozenset(
+    {"login", "signin", "sign-in", "sign_in", "auth", "sso"}
+)
 _HTML_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_NOT_FOUND_TITLE = re.compile(
+    r"^(?:page not found|not found)(?:\b.*)?$|^(?:404)\b",
+    re.IGNORECASE,
+)
 
 
 def is_youtube_video_id(value: str) -> bool:
@@ -235,18 +241,45 @@ def _read_capped(response: httpx.Response, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def _soft_dead(final_url: str, body: bytes) -> bool:
-    path = urlparse(final_url).path.casefold()
-    if any(marker in path for marker in _LOGIN_PATH_MARKERS):
+def _path_segments(url: str) -> list[str]:
+    return [part.casefold() for part in urlparse(url).path.split("/") if part]
+
+
+def _is_login_wall(url: str) -> bool:
+    """True when a path segment is exactly a login name, not a substring."""
+    return any(segment in _LOGIN_PATH_SEGMENTS for segment in _path_segments(url))
+
+
+def _is_soft_404_title(title: str) -> bool:
+    """True when the title itself is a not-found page, not a lesson about one.
+
+    ``404`` counts as its own leading token (``404 Not Found``). ``not found``
+    and ``page not found`` count only when the title starts with that phrase.
+    """
+    folded = re.sub(r"\s+", " ", title).strip().casefold()
+    if not folded:
+        return False
+    if _NOT_FOUND_TITLE.match(folded):
         return True
-    title = _html_title(body).casefold()
-    return any(marker in title for marker in _SOFT_404_TITLE_MARKERS)
+    tokens = re.findall(r"[a-z0-9]+", folded)
+    return (
+        bool(tokens)
+        and all(token in {"404", "error", "page", "not", "found"} for token in tokens)
+        and "404" in tokens
+    )
+
+
+def _soft_dead(final_url: str, body: bytes, *, redirected: bool) -> bool:
+    if redirected and _is_login_wall(final_url):
+        return True
+    return _is_soft_404_title(_html_title(body))
 
 
 def _fetch_suggested_page(url: str) -> LinkStatus:
     """GET ``url`` with a 10s budget, manual redirects, and a 256KB body cap."""
     deadline = time.monotonic() + _SUGGEST_TIMEOUT_SECONDS
     current = url
+    redirected = False
     for hop in range(_SUGGEST_MAX_REDIRECTS + 1):
         if not _suggested_url_is_safe(current):
             return LinkStatus(outcome="dead", url=current)
@@ -267,6 +300,7 @@ def _fetch_suggested_page(url: str) -> LinkStatus:
                     location = response.headers.get("location")
                     if not location:
                         return LinkStatus(outcome="dead", url=current)
+                    redirected = True
                     current = urljoin(current, location.strip())
                     continue
                 outcome = _http_outcome(response.status_code)
@@ -275,7 +309,7 @@ def _fetch_suggested_page(url: str) -> LinkStatus:
                 body = _read_capped(response, _SUGGEST_MAX_BODY_BYTES)
         except httpx.HTTPError:
             return LinkStatus(outcome="unknown", url=current)
-        if _soft_dead(current, body):
+        if _soft_dead(current, body, redirected=redirected):
             return LinkStatus(outcome="dead", url=current)
         return LinkStatus(outcome="ok", url=current)
     return LinkStatus(outcome="dead", url=current)
