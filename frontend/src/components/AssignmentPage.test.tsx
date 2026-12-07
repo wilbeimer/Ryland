@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deleteAccount, signOut } from '../api'
 import { mockApi } from '../test/mockFetch'
 import { AssignmentPage } from './AssignmentPage'
 
@@ -199,5 +200,27 @@ describe('AssignmentPage', () => {
     expect(localStorage.getItem('ryland-submission-draft:a1')).toBe(
       'A short proof.',
     )
+  })
+
+  it('clears saved drafts on sign-out and account delete', async () => {
+    localStorage.setItem('ryland-submission-draft:a1', 'one')
+    localStorage.setItem('ryland-submission-draft:a2', 'two')
+    localStorage.setItem('ryland-auth-token', 'token')
+    mockApi([() => ({ empty: true, status: 204 })])
+
+    await signOut()
+
+    expect(localStorage.getItem('ryland-submission-draft:a1')).toBeNull()
+    expect(localStorage.getItem('ryland-submission-draft:a2')).toBeNull()
+    expect(localStorage.getItem('ryland-auth-token')).toBeNull()
+
+    localStorage.setItem('ryland-submission-draft:a1', 'kept until delete')
+    localStorage.setItem('ryland-auth-token', 'token')
+    mockApi([() => ({ empty: true, status: 204 })])
+
+    await deleteAccount('password')
+
+    expect(localStorage.getItem('ryland-submission-draft:a1')).toBeNull()
+    expect(localStorage.getItem('ryland-auth-token')).toBeNull()
   })
 })

@@ -84,7 +84,11 @@ export type GenerateAnswersRequest = {
   answers: string[]
 }
 
-import { getAuthToken, setAuthToken } from './session'
+import {
+  clearSubmissionDrafts,
+  getAuthToken,
+  setAuthToken,
+} from './session'
 
 export class ApiError extends Error {
   readonly status: number
@@ -871,6 +875,7 @@ export async function deleteAccount(password: string): Promise<void> {
   }
   setAuthToken(null)
   setStoredActiveJobId(null)
+  clearSubmissionDrafts()
 }
 
 export async function signOut(): Promise<void> {
@@ -878,6 +883,7 @@ export async function signOut(): Promise<void> {
     await apiFetch(`${API_BASE}/auth/signout`, { method: 'POST' })
   } finally {
     setAuthToken(null)
+    clearSubmissionDrafts()
   }
 }
 

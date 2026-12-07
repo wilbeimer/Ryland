@@ -14,6 +14,7 @@ import {
   type CalendarAssignment,
   type Submission,
 } from '../api'
+import { SUBMISSION_DRAFT_PREFIX } from '../session'
 import './AssignmentPage.css'
 
 type AssignmentPageProps = {
@@ -41,10 +42,8 @@ function formatDueDate(iso: string): string {
   })
 }
 
-const DRAFT_PREFIX = 'ryland-submission-draft:'
-
 function draftStorageKey(assignmentId: string): string {
-  return `${DRAFT_PREFIX}${assignmentId}`
+  return `${SUBMISSION_DRAFT_PREFIX}${assignmentId}`
 }
 
 function readSubmissionDraft(assignmentId: string): string {
