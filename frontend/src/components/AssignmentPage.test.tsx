@@ -134,6 +134,12 @@ describe('AssignmentPage', () => {
     await user.click(screen.getByRole('button', { name: 'Submit' }))
 
     expect(await screen.findByText('A short proof.')).toBeInTheDocument()
+    expect(
+      screen.getByRole('region', { name: 'Latest submission' }),
+    ).toHaveFocus()
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Submission saved')
+    })
     expect(screen.getByText(/Submitted /)).toBeInTheDocument()
     expect(screen.getByText('1 earlier submission')).toBeInTheDocument()
     expect(posted).toEqual(['A short proof.'])

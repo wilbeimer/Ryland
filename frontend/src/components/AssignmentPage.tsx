@@ -65,9 +65,34 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const latestRef = useRef<HTMLDivElement>(null)
+  const responseRef = useRef<HTMLTextAreaElement>(null)
+  const focusLatest = useRef(false)
+  const announceTimer = useRef<number | null>(null)
   const submissionId = useId()
   const submissionHeadingId = `${submissionId}-heading`
+
+  useEffect(() => {
+    return () => {
+      if (announceTimer.current !== null) {
+        window.clearTimeout(announceTimer.current)
+      }
+    }
+  }, [])
+
+  function announce(message: string) {
+    if (announceTimer.current !== null) {
+      window.clearTimeout(announceTimer.current)
+    }
+    // Clear first so a repeated "Submission saved" is announced again.
+    setNotice('')
+    announceTimer.current = window.setTimeout(() => {
+      setNotice(message)
+      announceTimer.current = null
+    }, 0)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -109,6 +134,14 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
     }
   }, [assignmentId, retryToken])
 
+  useEffect(() => {
+    if (!focusLatest.current || latestRef.current === null) {
+      return
+    }
+    latestRef.current.focus()
+    focusLatest.current = false
+  }, [submissions])
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const text = draft.trim()
@@ -135,8 +168,13 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
         ])
         setSubmissionsError(errorText(error, 'Failed to load submissions'))
       }
+      focusLatest.current = true
+      announce('Submission saved')
     } catch (error: unknown) {
-      setSubmitError(errorText(error, 'Failed to submit'))
+      const message = errorText(error, 'Failed to submit')
+      setSubmitError(message)
+      announce(message)
+      responseRef.current?.focus()
     } finally {
       setSubmitting(false)
     }
@@ -174,6 +212,7 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
               setSubmissionsError(null)
               setDraft('')
               setSubmitError(null)
+              setNotice('')
               setRetryToken((token) => token + 1)
             }}
           >
@@ -254,11 +293,15 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
               >
                 Your submission
               </h2>
+              <p className="visually-hidden" role="status" aria-live="polite">
+                {notice}
+              </p>
               <form
                 className="assignment-page__submission-form"
                 onSubmit={handleSubmit}
               >
                 <textarea
+                  ref={responseRef}
                   id={`${submissionId}-text`}
                   className="assignment-page__textarea"
                   value={draft}
@@ -276,9 +319,7 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
                 </button>
               </form>
               {submitError && (
-                <p className="assignment-page__submit-error" role="alert">
-                  {submitError}
-                </p>
+                <p className="assignment-page__submit-error">{submitError}</p>
               )}
               {submissionsError && (
                 <p className="assignment-page__submit-error" role="alert">
@@ -291,7 +332,13 @@ export function AssignmentPage({ assignmentId, onBack }: AssignmentPageProps) {
                 </p>
               )}
               {submissions && submissions.length > 0 && (
-                <div className="assignment-page__latest">
+                <div
+                  ref={latestRef}
+                  className="assignment-page__latest"
+                  tabIndex={-1}
+                  role="region"
+                  aria-label="Latest submission"
+                >
                   <p className="assignment-page__latest-text">
                     {submissions[0].content?.text ?? ''}
                   </p>
