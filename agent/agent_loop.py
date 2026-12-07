@@ -92,7 +92,7 @@ class Agent:
             case "search_youtube":
                 return search_youtube(tool_input)
             case "suggest_resource":
-                return suggest_resource(tool_input)
+                return suggest_resource(tool_input, self.user_id)
             case "attach_resources":
                 return attach_resources(tool_input, self.user_id)
             case "ask_user":

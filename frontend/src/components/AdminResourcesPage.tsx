@@ -77,6 +77,12 @@ export function AdminResourcesPage() {
           <p className="settings-page__hint">
             {resource.type} · {resource.topics.join(', ') || 'No topics'}
           </p>
+          {resource.assignment_name && (
+            <p className="settings-page__hint">
+              For {resource.course_name ? `${resource.course_name}: ` : ''}
+              {resource.assignment_name}
+            </p>
+          )}
           <a
             href={resource.url}
             target="_blank"

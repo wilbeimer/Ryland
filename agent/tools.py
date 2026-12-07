@@ -330,6 +330,13 @@ TOOLS = [
                     "items": {"type": "string"},
                     "description": "Topic words used by find_resources",
                 },
+                "assignment_id": {
+                    "type": "string",
+                    "description": (
+                        "Optional assignment_id this suggestion is for. "
+                        "When a person approves it, the resource is attached there."
+                    ),
+                },
             },
             "required": ["title", "topics"],
         },
@@ -584,7 +591,7 @@ def search_youtube(tool_input) -> tuple[dict, bool]:
     return {"videos": videos}, False
 
 
-def suggest_resource(tool_input) -> tuple[dict, bool]:
+def suggest_resource(tool_input, user_id: UUID | None = None) -> tuple[dict, bool]:
     if not isinstance(tool_input, dict):
         return {"content": "Invalid suggest_resource input"}, True
     topics = tool_input.get("topics")
@@ -596,12 +603,15 @@ def suggest_resource(tool_input) -> tuple[dict, bool]:
     video_id = tool_input.get("video_id")
     url = tool_input.get("url")
     resource_type = tool_input.get("type")
+    assignment_id = tool_input.get("assignment_id")
     if video_id is not None and not isinstance(video_id, str):
         return {"content": "video_id must be text"}, True
     if url is not None and not isinstance(url, str):
         return {"content": "url must be text"}, True
     if resource_type is not None and not isinstance(resource_type, str):
         return {"content": "type must be text"}, True
+    if assignment_id is not None and not isinstance(assignment_id, str):
+        return {"content": "assignment_id must be text"}, True
     try:
         resource_id = suggest_catalog_resource(
             title=title,
@@ -613,6 +623,12 @@ def suggest_resource(tool_input) -> tuple[dict, bool]:
             ),
             url=url.strip() if isinstance(url, str) and url.strip() else None,
             type=resource_type.strip() if isinstance(resource_type, str) else None,
+            assignment_id=(
+                assignment_id.strip()
+                if isinstance(assignment_id, str) and assignment_id.strip()
+                else None
+            ),
+            user_id=str(user_id) if user_id is not None else None,
         )
     except SuggestResourceError as exc:
         return {"content": str(exc)}, True

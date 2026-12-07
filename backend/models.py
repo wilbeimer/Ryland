@@ -442,3 +442,6 @@ class PendingResourceOut(BaseModel):
     type: ResourceType
     topics: list[str]
     url: str
+    assignment_id: UUID | None = None
+    assignment_name: str | None = None
+    course_name: str | None = None

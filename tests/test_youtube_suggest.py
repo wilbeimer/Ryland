@@ -142,21 +142,44 @@ def test_suggest_resource_inserts_pending_and_rejects_bad_ids(catalog):
 
 
 def test_admin_approve_makes_pending_resource_usable(catalog, monkeypatch):
-    resource_id = str(uuid4())
-    with catalog.get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO Resource (
-                id, title, url, type, topics, source, last_checked, ok, status
-            ) VALUES (?, ?, ?, 'article', '["algebra"]', 'agent', ?, 1, 'pending')
-            """,
-            (
-                resource_id,
-                "Pending notes",
-                "https://example.com/pending-notes",
-                datetime.now(UTC).isoformat(),
-            ),
-        )
+    assignment_id = _assignment()
+    missing, missing_error = suggest_resource(
+        {
+            "url": "https://example.com/not-mine",
+            "type": "article",
+            "title": "Not mine",
+            "topics": ["algebra"],
+            "assignment_id": str(uuid4()),
+        },
+        SEEDED_USER,
+    )
+    assert missing_error is True
+    assert missing["content"] == "Assignment not found"
+
+    suggested, suggest_error = suggest_resource(
+        {
+            "url": "https://example.com/pending-notes",
+            "type": "article",
+            "title": "Pending notes",
+            "topics": ["algebra"],
+            "assignment_id": assignment_id,
+        },
+        SEEDED_USER,
+    )
+    assert suggest_error is False
+    resource_id = suggested["resource_id"]
+    rejected_row, reject_error = suggest_resource(
+        {
+            "url": "https://example.com/rejected-notes",
+            "type": "article",
+            "title": "Rejected notes",
+            "topics": ["algebra"],
+            "assignment_id": assignment_id,
+        },
+        SEEDED_USER,
+    )
+    assert reject_error is False
+    rejected_id = rejected_row["resource_id"]
 
     with TestClient(catalog_app()) as client:
         denied = client.get("/admin/resources?status=pending")
@@ -167,21 +190,25 @@ def test_admin_approve_makes_pending_resource_usable(catalog, monkeypatch):
         monkeypatch.setenv("RYLAND_ADMIN_USERNAMES", "test")
         listed = client.get("/admin/resources?status=pending")
         assert listed.status_code == 200
-        assert listed.json() == [
-            {
-                "id": resource_id,
-                "title": "Pending notes",
-                "type": "article",
-                "topics": ["algebra"],
-                "url": "https://example.com/pending-notes",
-            }
-        ]
+        by_id = {item["id"]: item for item in listed.json()}
+        assert by_id[resource_id]["assignment_id"] == assignment_id
+        assert by_id[resource_id]["assignment_name"] == "Practice"
+        assert by_id[resource_id]["course_name"] == "Linear algebra"
         approved = client.post(f"/admin/resources/{resource_id}/approve")
         assert approved.status_code == 200
+        rejected = client.post(f"/admin/resources/{rejected_id}/reject")
+        assert rejected.status_code == 200
 
     found, find_error = find_resources({"query": "pending"})
     assert find_error is False
     assert [item["id"] for item in found["resources"]] == [resource_id]
+    with catalog.get_conn() as conn:
+        links = conn.execute(
+            "SELECT assignment_id, resource_id FROM AssignmentResource"
+        ).fetchall()
+    assert [(row["assignment_id"], row["resource_id"]) for row in links] == [
+        (assignment_id, resource_id)
+    ]
 
 
 def catalog_app():

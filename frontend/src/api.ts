@@ -642,6 +642,9 @@ export type PendingResource = {
   type: ResourceKind
   topics: string[]
   url: string
+  assignment_id?: string | null
+  assignment_name?: string | null
+  course_name?: string | null
 }
 
 export type SignUpResult = {
