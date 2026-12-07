@@ -247,6 +247,12 @@ def test_suggested_link_rejects_private_ip_and_redirect(monkeypatch):
             302, {"location": "https://docs.example/accounts/login"}
         ),
         "https://docs.example/accounts/login": _Stream(200, title="Sign in"),
+        "https://docs.example/en/stable/topics/auth/": _Stream(
+            302, {"location": "https://docs.example/en/5.1/topics/auth/"}
+        ),
+        "https://docs.example/en/5.1/topics/auth/": _Stream(
+            200, title="Using the Django authentication system"
+        ),
     }
     fetched: list[str] = []
 
@@ -282,3 +288,5 @@ def test_suggested_link_rejects_private_ip_and_redirect(monkeypatch):
     assert login.outcome == "dead"
     accounts = check_suggested_link("https://docs.example/app")
     assert accounts.outcome == "dead"
+    canonical = check_suggested_link("https://docs.example/en/stable/topics/auth/")
+    assert canonical.outcome == "ok"

@@ -245,11 +245,6 @@ def _path_segments(url: str) -> list[str]:
     return [part.casefold() for part in urlparse(url).path.split("/") if part]
 
 
-def _is_login_wall(url: str) -> bool:
-    """True when a path segment is exactly a login name, not a substring."""
-    return any(segment in _LOGIN_PATH_SEGMENTS for segment in _path_segments(url))
-
-
 def _is_soft_404_title(title: str) -> bool:
     """True when the title itself is a not-found page, not a lesson about one.
 
@@ -269,8 +264,14 @@ def _is_soft_404_title(title: str) -> bool:
     )
 
 
-def _soft_dead(final_url: str, body: bytes, *, redirected: bool) -> bool:
-    if redirected and _is_login_wall(final_url):
+def _soft_dead(original_url: str, final_url: str, body: bytes) -> bool:
+    """A login wall is a login segment the redirect added, not one already there.
+
+    ``/en/stable/topics/auth/`` redirecting to ``/en/5.1/topics/auth/`` stays ok.
+    A hop that introduces ``login`` or ``accounts/login`` does not.
+    """
+    added = set(_path_segments(final_url)) - set(_path_segments(original_url))
+    if added & _LOGIN_PATH_SEGMENTS:
         return True
     return _is_soft_404_title(_html_title(body))
 
@@ -279,7 +280,6 @@ def _fetch_suggested_page(url: str) -> LinkStatus:
     """GET ``url`` with a 10s budget, manual redirects, and a 256KB body cap."""
     deadline = time.monotonic() + _SUGGEST_TIMEOUT_SECONDS
     current = url
-    redirected = False
     for hop in range(_SUGGEST_MAX_REDIRECTS + 1):
         if not _suggested_url_is_safe(current):
             return LinkStatus(outcome="dead", url=current)
@@ -300,7 +300,6 @@ def _fetch_suggested_page(url: str) -> LinkStatus:
                     location = response.headers.get("location")
                     if not location:
                         return LinkStatus(outcome="dead", url=current)
-                    redirected = True
                     current = urljoin(current, location.strip())
                     continue
                 outcome = _http_outcome(response.status_code)
@@ -309,7 +308,7 @@ def _fetch_suggested_page(url: str) -> LinkStatus:
                 body = _read_capped(response, _SUGGEST_MAX_BODY_BYTES)
         except httpx.HTTPError:
             return LinkStatus(outcome="unknown", url=current)
-        if _soft_dead(current, body, redirected=redirected):
+        if _soft_dead(url, current, body):
             return LinkStatus(outcome="dead", url=current)
         return LinkStatus(outcome="ok", url=current)
     return LinkStatus(outcome="dead", url=current)
