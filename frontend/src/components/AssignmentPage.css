@@ -151,6 +151,51 @@
   white-space: pre-wrap;
 }
 
+.assignment-page__resources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.assignment-page__resource-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assignment-page__resource {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.assignment-page__resource-link {
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.4;
+  text-underline-offset: 3px;
+}
+
+.assignment-page__resource-link:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.assignment-page__resource-type {
+  color: var(--color-text-muted);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.2;
+  text-transform: capitalize;
+}
+
 @media (max-width: 640px) {
   .assignment-page__title {
     font-size: 28px;
