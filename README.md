@@ -172,6 +172,8 @@ CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 
 Put `CORS_ORIGINS` and `ANTHROPIC_API_KEY` in a `.env` file in the repository root. The API loads that file on startup. Restart uvicorn after editing it. Run a single worker. Generation jobs live in that process and are gone after a restart or a reload.
 
+`YOUTUBE_API_KEY` is the YouTube Data API v3 key used by the agent's `search_youtube` tool. Leave it unset and search returns a tool error the agent can recover from. `RYLAND_ADMIN_USERNAMES` is a comma-separated list of usernames who may open the pending-resource review page and approve or reject suggestions. Other signed-in users get `403` on those routes. `/auth/me` includes `is_admin` so the nav link is shown only to those usernames.
+
 ### Email verification
 
 Sign-up sends a confirmation link. The account cannot sign in until that link is opened. Copy `.env.example` to `.env` and leave the SMTP variables empty to print the link in the API console. To send mail, set a free SMTP account (a Gmail address with an [app password](https://support.google.com/accounts/answer/185833) works):
@@ -256,7 +258,10 @@ Course routes depend on `get_current_user`, which reads `Authorization: Bearer <
 | `POST` | `/auth/forgot` | `email` | `200` `{"detail": "If an account exists, we sent an email"}` whether or not the address matches. A verified account, including one soft-deleted within 30 days, is sent a one-hour link that includes the username. A repeat within 60 seconds does not send again. A later request invalidates older links. |
 | `POST` | `/auth/reset` | `token`, `password` | `200` `{"ok": true}`. Password is scrypt-hashed, the token is marked used, and existing sessions are revoked. Sign in afterward to restore a soft-deleted account. |
 | `POST` | `/auth/signout` | | `204` |
-| `GET` | `/auth/me` | | `200` the signed-in user, without the password |
+| `GET` | `/auth/me` | | `200` the signed-in user, without the password. Includes `is_admin`. |
+| `GET` | `/admin/resources?status=pending` | | `200` pending suggestions (title, type, topics, url). `403` if the user is not an admin. |
+| `POST` | `/admin/resources/{id}/approve` | | `200` marks a pending row approved. |
+| `POST` | `/admin/resources/{id}/reject` | | `200` marks a pending row rejected. |
 | `DELETE` | `/auth/account` | `password` | `204`. Bearer token required. Soft-deletes the account and revokes its sessions. Wrong password is `401`. |
 | `GET` | `/courses` | | `200` list of courses |
 | `POST` | `/courses` | `name`, `description` | `201` `{"id"}` |

@@ -10,7 +10,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from backend import db
-from backend.link_check import canonical_resource_url, check_link
+from backend.link_check import (
+    canonical_resource_url,
+    check_link,
+    check_suggested_link,
+    is_youtube_video_id,
+    youtube_video_id,
+)
 from backend.models import Resource
 
 logger = logging.getLogger(__name__)
@@ -254,6 +260,115 @@ def schedule_resource_checks() -> None:
         )
         thread.start()
         _check_started = True
+
+
+class SuggestResourceError(Exception):
+    """A suggestion the agent can correct and retry."""
+
+
+def suggest_catalog_resource(
+    *,
+    title: str,
+    topics: list[str],
+    video_id: str | None = None,
+    url: str | None = None,
+    type: str | None = None,
+) -> str:
+    """Insert a pending catalog row after a successful link check.
+
+    ``video_id`` is a bare YouTube id from search and is stored as
+    ``youtube_api``. A ``url`` plus ``type`` is stored as ``agent``. YouTube
+    URLs are canonicalized. The caller must not pass both.
+    """
+    cleaned_title = title.strip()
+    if not cleaned_title:
+        raise SuggestResourceError("title is required")
+    if video_id and url:
+        raise SuggestResourceError("Pass video_id or url, not both")
+    if video_id:
+        if not is_youtube_video_id(video_id):
+            raise SuggestResourceError(
+                "video_id must be an 11-character YouTube id, not a URL"
+            )
+        canonical = f"https://www.youtube.com/watch?v={video_id}"
+        resource_type = "youtube"
+        source = "youtube_api"
+    elif url:
+        if type is None:
+            raise SuggestResourceError("type is required when suggesting a url")
+        resource_type = _require_choice(type, RESOURCE_TYPES, "type")
+        if resource_type == "youtube":
+            if youtube_video_id(url) is None:
+                raise SuggestResourceError(
+                    "A youtube resource must be a YouTube watch or youtu.be URL"
+                )
+            canonical = canonical_resource_url(url)
+        else:
+            canonical = url.strip()
+        source = "agent"
+    else:
+        raise SuggestResourceError("Pass video_id or url")
+
+    with db.get_conn() as conn:
+        if _url_exists(conn, canonical):
+            raise SuggestResourceError("That resource is already in the catalog")
+    result = check_suggested_link(canonical)
+    if not result.ok:
+        raise SuggestResourceError(
+            "Link check did not pass, so the resource was not added"
+        )
+    with db.get_conn() as conn:
+        resource_id = _insert_resource(
+            conn,
+            title=cleaned_title,
+            url=result.url,
+            type=resource_type,
+            topics=_clean_topics(topics),
+            source=source,
+            last_checked=datetime.now(UTC).isoformat(),
+            ok=True,
+            status="pending",
+        )
+    if resource_id is None:
+        raise SuggestResourceError("That resource is already in the catalog")
+    return resource_id
+
+
+def list_pending_resources() -> list[dict]:
+    """Pending catalog rows for the admin review page, including URLs."""
+    with db.get_conn() as conn:
+        rows = conn.execute("""
+            SELECT id, title, type, topics, url
+            FROM Resource
+            WHERE status = 'pending'
+            ORDER BY title COLLATE NOCASE
+            """).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "type": row["type"],
+            "topics": json.loads(row["topics"]),
+            "url": row["url"],
+        }
+        for row in rows
+    ]
+
+
+def set_pending_resource_status(resource_id: str, status: str) -> bool:
+    """Approve or reject one pending row. Returns False when it is not pending."""
+    if status not in {"approved", "rejected"}:
+        raise ValueError(f"status must be approved or rejected, not {status}")
+    with db.get_conn() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE Resource
+            SET status = ?
+            WHERE id = ? AND status = 'pending'
+            """,
+            (status, resource_id),
+        )
+        return cursor.rowcount == 1
 
 
 def add_resource(

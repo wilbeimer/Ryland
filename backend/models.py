@@ -34,6 +34,7 @@ class UserOut(BaseModel):
     username: str
     email: str
     email_verified: bool
+    is_admin: bool = False
 
 
 class SignUpRequest(BaseModel):
@@ -433,3 +434,11 @@ class Resource(BaseModel):
     last_checked: datetime | None = None
     ok: bool
     status: ResourceStatus
+
+
+class PendingResourceOut(BaseModel):
+    id: UUID
+    title: str
+    type: ResourceType
+    topics: list[str]
+    url: str

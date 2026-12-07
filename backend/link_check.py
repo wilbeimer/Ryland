@@ -3,12 +3,18 @@
 YouTube watch and youtu.be links use the public oEmbed endpoint. Every other
 http(s) URL is a GET that follows redirects. Any domain is accepted when the
 response is ok. A dead result is final. An unknown result should be retried.
+
+Agent-submitted URLs use ``check_suggested_link``, which also refuses
+credentials, private addresses, and redirect hops onto those addresses.
 """
 
+import ipaddress
 import re
+import socket
+import time
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -150,3 +156,140 @@ def check_link(url: str) -> LinkStatus:
         return LinkStatus(outcome=_http_outcome(response.status_code), url=canonical)
     except httpx.HTTPError:
         return LinkStatus(outcome="unknown", url=canonical)
+
+
+_SUGGEST_TIMEOUT_SECONDS = 10.0
+_SUGGEST_MAX_REDIRECTS = 5
+_SUGGEST_MAX_BODY_BYTES = 256 * 1024
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_LOGIN_PATH_MARKERS = ("login", "signin", "sign-in", "auth")
+_SOFT_404_TITLE_MARKERS = ("page not found", "not found", "404")
+_HTML_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+def is_youtube_video_id(value: str) -> bool:
+    """True when ``value`` is a bare 11-character YouTube id, not a URL."""
+    return _VIDEO_ID.fullmatch(value) is not None
+
+
+def _blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _host_is_public(hostname: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except socket.gaierror:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if _blocked_ip(address):
+            return False
+    return True
+
+
+def _suggested_url_is_safe(url: str) -> bool:
+    """http(s) only, no credentials, and every resolved address is public."""
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    return _host_is_public(parsed.hostname)
+
+
+def _html_title(body: bytes) -> str:
+    text = body.decode("utf-8", errors="replace")
+    match = _HTML_TITLE.search(text)
+    if match is None:
+        return ""
+    return re.sub(r"\s+", " ", match.group(1)).strip()
+
+
+def _read_capped(response: httpx.Response, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in response.iter_bytes():
+        if not chunk:
+            continue
+        room = limit - total
+        if room <= 0:
+            break
+        piece = chunk[:room]
+        chunks.append(piece)
+        total += len(piece)
+        if total >= limit:
+            break
+    return b"".join(chunks)
+
+
+def _soft_dead(final_url: str, body: bytes) -> bool:
+    path = urlparse(final_url).path.casefold()
+    if any(marker in path for marker in _LOGIN_PATH_MARKERS):
+        return True
+    title = _html_title(body).casefold()
+    return any(marker in title for marker in _SOFT_404_TITLE_MARKERS)
+
+
+def _fetch_suggested_page(url: str) -> LinkStatus:
+    """GET ``url`` with a 10s budget, manual redirects, and a 256KB body cap."""
+    deadline = time.monotonic() + _SUGGEST_TIMEOUT_SECONDS
+    current = url
+    for hop in range(_SUGGEST_MAX_REDIRECTS + 1):
+        if not _suggested_url_is_safe(current):
+            return LinkStatus(outcome="dead", url=current)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return LinkStatus(outcome="unknown", url=current)
+        try:
+            with httpx.stream(
+                "GET",
+                current,
+                headers=_request_headers(),
+                timeout=remaining,
+                follow_redirects=False,
+            ) as response:
+                if response.status_code in _REDIRECT_STATUSES:
+                    if hop == _SUGGEST_MAX_REDIRECTS:
+                        return LinkStatus(outcome="dead", url=current)
+                    location = response.headers.get("location")
+                    if not location:
+                        return LinkStatus(outcome="dead", url=current)
+                    current = urljoin(current, location.strip())
+                    continue
+                outcome = _http_outcome(response.status_code)
+                if outcome != "ok":
+                    return LinkStatus(outcome=outcome, url=current)
+                body = _read_capped(response, _SUGGEST_MAX_BODY_BYTES)
+        except httpx.HTTPError:
+            return LinkStatus(outcome="unknown", url=current)
+        if _soft_dead(current, body):
+            return LinkStatus(outcome="dead", url=current)
+        return LinkStatus(outcome="ok", url=current)
+    return LinkStatus(outcome="dead", url=current)
+
+
+def check_suggested_link(url: str) -> LinkStatus:
+    """Check an agent-submitted URL. Unsafe targets are dead, not retried.
+
+    YouTube watch links still use oEmbed after the watch URL itself is
+    accepted. Other URLs are fetched with manual redirects.
+    """
+    canonical = canonical_resource_url(url)
+    if not _suggested_url_is_safe(canonical):
+        return LinkStatus(outcome="dead", url=canonical)
+    if youtube_video_id(canonical):
+        return check_link(canonical)
+    return _fetch_suggested_page(canonical)

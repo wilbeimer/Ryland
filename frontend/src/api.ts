@@ -633,6 +633,15 @@ export type AuthUser = {
   username: string
   email: string
   email_verified: boolean
+  is_admin?: boolean
+}
+
+export type PendingResource = {
+  id: string
+  title: string
+  type: ResourceKind
+  topics: string[]
+  url: string
 }
 
 export type SignUpResult = {
@@ -652,7 +661,23 @@ function isAuthUser(value: unknown): value is AuthUser {
     typeof user.id === 'string' &&
     typeof user.username === 'string' &&
     typeof user.email === 'string' &&
-    typeof user.email_verified === 'boolean'
+    typeof user.email_verified === 'boolean' &&
+    (user.is_admin === undefined || typeof user.is_admin === 'boolean')
+  )
+}
+
+function isPendingResource(value: unknown): value is PendingResource {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const resource = value as Record<string, unknown>
+  return (
+    typeof resource.id === 'string' &&
+    typeof resource.title === 'string' &&
+    isResourceKind(resource.type) &&
+    Array.isArray(resource.topics) &&
+    resource.topics.every((topic) => typeof topic === 'string') &&
+    typeof resource.url === 'string'
   )
 }
 
@@ -808,6 +833,31 @@ export async function signOut(): Promise<void> {
     await apiFetch(`${API_BASE}/auth/signout`, { method: 'POST' })
   } finally {
     setAuthToken(null)
+  }
+}
+
+export async function fetchPendingResources(): Promise<PendingResource[]> {
+  const response = await apiFetch(`${API_BASE}/admin/resources?status=pending`)
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
+  }
+  const data: unknown = await response.json()
+  if (!Array.isArray(data) || !data.every(isPendingResource)) {
+    throw new Error('Failed to load pending resources (unexpected response)')
+  }
+  return data
+}
+
+export async function reviewPendingResource(
+  resourceId: string,
+  decision: 'approve' | 'reject',
+): Promise<void> {
+  const response = await apiFetch(
+    `${API_BASE}/admin/resources/${encodeURIComponent(resourceId)}/${decision}`,
+    { method: 'POST' },
+  )
+  if (!response.ok) {
+    throw new ApiError(response.status, await readErrorDetail(response))
   }
 }
 

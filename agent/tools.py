@@ -1,7 +1,9 @@
+import os
 import re
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from uuid import UUID, uuid4
 
+import httpx
 from pydantic import ValidationError
 
 from backend.course_dates import DEFAULT_COURSE_COLOR, due_datetime_for_assignment
@@ -18,7 +20,15 @@ from backend.db import (
 )
 from backend.exceptions import InvalidQuizError
 from backend.models import Assignment, AssignmentType, Course, Quiz, Week
-from backend.resources import RESOURCE_TYPES, usable_resources
+from backend.resources import (
+    RESOURCE_TYPES,
+    SuggestResourceError,
+    suggest_catalog_resource,
+    usable_resources,
+)
+
+_YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
+_YOUTUBE_SEARCH_TIMEOUT_SECONDS = 10.0
 
 _WRITTEN_LINK_ERROR = (
     "Do not write URLs. Search with find_resources and use attach_resources "
@@ -269,6 +279,62 @@ TOOLS = [
         },
     },
     {
+        "name": "search_youtube",
+        "description": (
+            "Search YouTube for embeddable videos. Returns video id, title, "
+            "channel, and a short description. Does not return URLs. "
+            "Pass a video id to suggest_resource. Prefer find_resources first."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search text, for example the lesson topic",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "suggest_resource",
+        "description": (
+            "Suggest a catalog resource for a human to approve. Pass either "
+            "video_id from search_youtube, or url plus type (youtube, article, "
+            "docs, or book). Also pass title and topics. The row stays pending "
+            "until a person approves it, so find_resources will not return it yet. "
+            "Never pass a URL as video_id."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "video_id": {
+                    "type": "string",
+                    "description": "11-character YouTube id from search_youtube",
+                },
+                "url": {
+                    "type": "string",
+                    "description": "Website URL. Do not use this for a video id.",
+                },
+                "type": {
+                    "type": "string",
+                    "enum": ["youtube", "article", "docs", "book"],
+                    "description": "Required with url. youtube, article, docs, or book",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Title shown to the learner after approval",
+                },
+                "topics": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Topic words used by find_resources",
+                },
+            },
+            "required": ["title", "topics"],
+        },
+    },
+    {
         "name": "find_resources",
         "description": (
             "Search the checked catalog for usable resources (approved and ok). "
@@ -441,6 +507,123 @@ def create_quiz(tool_input) -> tuple[dict[str, str], bool]:
         return {"content": str(e)}, True
     except KeyError as e:
         return {"content": f"Missing required fields {e}"}, True
+
+
+def _short_text(value: str, limit: int = 200) -> str:
+    text = " ".join(value.split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def search_youtube(tool_input) -> tuple[dict, bool]:
+    if not isinstance(tool_input, dict):
+        return {"content": "Invalid search_youtube input"}, True
+    query = tool_input.get("query")
+    if not isinstance(query, str) or not query.strip():
+        return {"content": "query is required"}, True
+    api_key = os.getenv("YOUTUBE_API_KEY", "").strip()
+    if not api_key:
+        return {
+            "content": (
+                "YouTube search is unavailable because YOUTUBE_API_KEY is not set. "
+                "Use find_resources, or suggest a site you are sure exists."
+            )
+        }, True
+    try:
+        response = httpx.get(
+            _YOUTUBE_SEARCH_URL,
+            params={
+                "part": "snippet",
+                "q": query.strip(),
+                "type": "video",
+                "videoEmbeddable": "true",
+                "maxResults": 5,
+                "safeSearch": "moderate",
+                "key": api_key,
+            },
+            timeout=_YOUTUBE_SEARCH_TIMEOUT_SECONDS,
+        )
+    except httpx.HTTPError:
+        return {
+            "content": "YouTube search failed. Use find_resources or try again."
+        }, True
+    if response.status_code != 200:
+        return {
+            "content": (
+                f"YouTube search failed ({response.status_code}). "
+                "Use find_resources or try again."
+            )
+        }, True
+    try:
+        payload = response.json()
+    except ValueError:
+        return {"content": "YouTube search returned an unreadable response."}, True
+    videos = []
+    for item in payload.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        identity = item.get("id") if isinstance(item.get("id"), dict) else {}
+        snippet = item.get("snippet") if isinstance(item.get("snippet"), dict) else {}
+        video_id = identity.get("videoId")
+        title = snippet.get("title")
+        if not isinstance(video_id, str) or not isinstance(title, str):
+            continue
+        channel = snippet.get("channelTitle")
+        description = snippet.get("description")
+        videos.append(
+            {
+                "video_id": video_id,
+                "title": title.strip(),
+                "channel": channel.strip() if isinstance(channel, str) else "",
+                "description": (
+                    _short_text(description) if isinstance(description, str) else ""
+                ),
+            }
+        )
+    return {"videos": videos}, False
+
+
+def suggest_resource(tool_input) -> tuple[dict, bool]:
+    if not isinstance(tool_input, dict):
+        return {"content": "Invalid suggest_resource input"}, True
+    topics = tool_input.get("topics")
+    title = tool_input.get("title")
+    if not isinstance(title, str) or not isinstance(topics, list):
+        return {"content": "title and topics are required"}, True
+    if not all(isinstance(topic, str) for topic in topics):
+        return {"content": "topics must be a list of strings"}, True
+    video_id = tool_input.get("video_id")
+    url = tool_input.get("url")
+    resource_type = tool_input.get("type")
+    if video_id is not None and not isinstance(video_id, str):
+        return {"content": "video_id must be text"}, True
+    if url is not None and not isinstance(url, str):
+        return {"content": "url must be text"}, True
+    if resource_type is not None and not isinstance(resource_type, str):
+        return {"content": "type must be text"}, True
+    try:
+        resource_id = suggest_catalog_resource(
+            title=title,
+            topics=topics,
+            video_id=(
+                video_id.strip()
+                if isinstance(video_id, str) and video_id.strip()
+                else None
+            ),
+            url=url.strip() if isinstance(url, str) and url.strip() else None,
+            type=resource_type.strip() if isinstance(resource_type, str) else None,
+        )
+    except SuggestResourceError as exc:
+        return {"content": str(exc)}, True
+    return {
+        "resource_id": resource_id,
+        "status": "pending",
+        "detail": (
+            "Saved for human approval. find_resources will not return it "
+            "until it is approved."
+        ),
+    }, False
 
 
 def find_resources(tool_input) -> tuple[dict, bool]:
