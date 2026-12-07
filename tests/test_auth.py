@@ -476,6 +476,15 @@ def test_startup_purges_accounts_deleted_more_than_30_days(client: TestClient):
         )
         conn.execute(
             """
+            INSERT INTO Submission (
+                id, assignment_id, submission_time, content, grade
+            )
+            VALUES (?, ?, ?, ?, NULL)
+            """,
+            (str(uuid4()), assignment_id, now.isoformat(), '{"text": "answer"}'),
+        )
+        conn.execute(
+            """
             INSERT INTO Session (token_hash, user_id, expires_at)
             VALUES (?, ?, ?)
             """,
@@ -517,6 +526,7 @@ def test_startup_purges_accounts_deleted_more_than_30_days(client: TestClient):
         assert conn.execute("SELECT COUNT(*) AS n FROM Week").fetchone()["n"] == 0
         assert conn.execute("SELECT COUNT(*) AS n FROM Assignment").fetchone()["n"] == 0
         assert conn.execute("SELECT COUNT(*) AS n FROM Quiz").fetchone()["n"] == 0
+        assert conn.execute("SELECT COUNT(*) AS n FROM Submission").fetchone()["n"] == 0
         assert (
             conn.execute(
                 "SELECT COUNT(*) AS n FROM Session WHERE user_id = ?",

@@ -11,6 +11,7 @@ from backend.db import (
     add_assignment_to_db,
     add_course_to_db,
     add_quiz_to_db,
+    add_submission_to_db,
     add_user_to_db,
     add_week_to_db,
     init_db,
@@ -23,6 +24,7 @@ from backend.models import (
     QuestionType,
     Quiz,
     QuizQuestion,
+    Submission,
     User,
     Week,
 )
@@ -59,7 +61,7 @@ def client(tmp_path, monkeypatch):
         yield test_client, database
 
 
-def test_delete_course_removes_weeks_assignments_and_quizzes(client):
+def test_delete_course_removes_weeks_assignments_submissions_and_quizzes(client):
     test_client, database = client
     course_id = uuid4()
     week_id = uuid4()
@@ -108,6 +110,15 @@ def test_delete_course_removes_weeks_assignments_and_quizzes(client):
             ],
         )
     )
+    add_submission_to_db(
+        Submission(
+            id=uuid4(),
+            assignment_id=assignment_id,
+            submission_time=datetime.now(UTC),
+            content={"text": "an answer"},
+            grade=None,
+        )
+    )
 
     response = test_client.delete(f"/courses/{course_id}")
     assert response.status_code == 204
@@ -120,6 +131,7 @@ def test_delete_course_removes_weeks_assignments_and_quizzes(client):
         assert conn.execute("SELECT COUNT(*) FROM Course").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM Week").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM Assignment").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM Submission").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM Quiz").fetchone()[0] == 0
 
 

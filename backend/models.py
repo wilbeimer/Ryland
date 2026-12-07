@@ -280,6 +280,23 @@ class Submission(BaseModel):
     grade: float | None = None
 
 
+SUBMISSION_TEXT_MAX = 20_000
+
+
+class RequestAddSubmission(BaseModel):
+    text: str
+
+    @field_validator("text")
+    @classmethod
+    def require_submission_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("text must not be blank")
+        if len(stripped) > SUBMISSION_TEXT_MAX:
+            raise ValueError(f"text must be at most {SUBMISSION_TEXT_MAX} characters")
+        return stripped
+
+
 class QuizQuestion(BaseModel):
     question_type: QuestionType
     prompt: str

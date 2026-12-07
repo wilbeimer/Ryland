@@ -18,6 +18,10 @@ class InvalidQuizError(Exception):
     pass
 
 
+class InvalidSubmissionError(Exception):
+    pass
+
+
 class InvalidUserError(Exception):
     pass
 
