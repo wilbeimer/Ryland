@@ -7,10 +7,16 @@ import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from backend import db
-from backend.link_check import canonical_resource_url, check_link
+from backend.link_check import (
+    canonical_resource_url,
+    check_link,
+    check_suggested_link,
+    is_youtube_video_id,
+    youtube_video_id,
+)
 from backend.models import Resource
 
 logger = logging.getLogger(__name__)
@@ -102,14 +108,16 @@ def _insert_resource(
     last_checked: str | None,
     ok: bool,
     status: str,
+    suggested_assignment_id: str | None = None,
 ) -> str | None:
     resource_id = str(uuid4())
     try:
         conn.execute(
             """
             INSERT INTO Resource (
-                id, title, url, type, topics, source, last_checked, ok, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, title, url, type, topics, source, last_checked, ok, status,
+                suggested_assignment_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 resource_id,
@@ -121,6 +129,7 @@ def _insert_resource(
                 last_checked,
                 1 if ok else 0,
                 status,
+                suggested_assignment_id,
             ),
         )
     except sqlite3.IntegrityError:
@@ -254,6 +263,188 @@ def schedule_resource_checks() -> None:
         )
         thread.start()
         _check_started = True
+
+
+class SuggestResourceError(Exception):
+    """A suggestion the agent can correct and retry."""
+
+
+def _user_owns_assignment(assignment_id: str, user_id: str) -> bool:
+    with db.get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT a.id
+            FROM Assignment a
+            JOIN Week w ON a.week_id = w.id
+            JOIN Course c ON w.course_id = c.id
+            WHERE a.id = ? AND c.user_id = ?
+            """,
+            (assignment_id, user_id),
+        ).fetchone()
+    return row is not None
+
+
+def suggest_catalog_resource(
+    *,
+    title: str,
+    topics: list[str],
+    video_id: str | None = None,
+    url: str | None = None,
+    type: str | None = None,
+    assignment_id: str | None = None,
+    user_id: str | None = None,
+) -> str:
+    """Insert a pending catalog row after a successful link check.
+
+    ``video_id`` is a bare YouTube id from search and is stored as
+    ``youtube_api``. A ``url`` plus ``type`` is stored as ``agent``. YouTube
+    URLs are canonicalized. The caller must not pass both.
+    """
+    cleaned_title = title.strip()
+    if not cleaned_title:
+        raise SuggestResourceError("title is required")
+    if video_id and url:
+        raise SuggestResourceError("Pass video_id or url, not both")
+    if video_id:
+        if not is_youtube_video_id(video_id):
+            raise SuggestResourceError(
+                "video_id must be an 11-character YouTube id, not a URL"
+            )
+        canonical = f"https://www.youtube.com/watch?v={video_id}"
+        resource_type = "youtube"
+        source = "youtube_api"
+    elif url:
+        if type is None:
+            raise SuggestResourceError("type is required when suggesting a url")
+        resource_type = _require_choice(type, RESOURCE_TYPES, "type")
+        if resource_type == "youtube":
+            if youtube_video_id(url) is None:
+                raise SuggestResourceError(
+                    "A youtube resource must be a YouTube watch or youtu.be URL"
+                )
+            canonical = canonical_resource_url(url)
+        else:
+            canonical = url.strip()
+        source = "agent"
+    else:
+        raise SuggestResourceError("Pass video_id or url")
+
+    suggested_for: str | None = None
+    if assignment_id:
+        try:
+            suggested_for = str(UUID(str(assignment_id)))
+        except ValueError as exc:
+            raise SuggestResourceError(
+                "assignment_id must be an assignment id"
+            ) from exc
+        if user_id is None or not _user_owns_assignment(suggested_for, str(user_id)):
+            raise SuggestResourceError("Assignment not found")
+
+    with db.get_conn() as conn:
+        if _url_exists(conn, canonical):
+            raise SuggestResourceError("That resource is already in the catalog")
+    result = check_suggested_link(canonical)
+    if not result.ok:
+        raise SuggestResourceError(
+            "Link check did not pass, so the resource was not added"
+        )
+    with db.get_conn() as conn:
+        resource_id = _insert_resource(
+            conn,
+            title=cleaned_title,
+            url=result.url,
+            type=resource_type,
+            topics=_clean_topics(topics),
+            source=source,
+            last_checked=datetime.now(UTC).isoformat(),
+            ok=True,
+            status="pending",
+            suggested_assignment_id=suggested_for,
+        )
+    if resource_id is None:
+        raise SuggestResourceError("That resource is already in the catalog")
+    return resource_id
+
+
+def list_pending_resources() -> list[dict]:
+    """Pending catalog rows for the admin review page, including URLs."""
+    with db.get_conn() as conn:
+        rows = conn.execute("""
+            SELECT
+                r.id AS id,
+                r.title AS title,
+                r.type AS type,
+                r.topics AS topics,
+                r.url AS url,
+                a.id AS assignment_id,
+                a.name AS assignment_name,
+                c.name AS course_name
+            FROM Resource r
+            LEFT JOIN Assignment a ON a.id = r.suggested_assignment_id
+            LEFT JOIN Week w ON w.id = a.week_id
+            LEFT JOIN Course c ON c.id = w.course_id
+            WHERE r.status = 'pending'
+            ORDER BY r.title COLLATE NOCASE
+            """).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "title": row["title"],
+            "type": row["type"],
+            "topics": json.loads(row["topics"]),
+            "url": row["url"],
+            "assignment_id": row["assignment_id"],
+            "assignment_name": row["assignment_name"],
+            "course_name": row["course_name"],
+        }
+        for row in rows
+    ]
+
+
+def set_pending_resource_status(resource_id: str, status: str) -> bool:
+    """Approve or reject one pending row. Returns False when it is not pending.
+
+    Approval also attaches the resource when the suggestion named an assignment
+    that still exists. Rejection does not attach anything.
+    """
+    if status not in {"approved", "rejected"}:
+        raise ValueError(f"status must be approved or rejected, not {status}")
+    with db.get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT suggested_assignment_id
+            FROM Resource
+            WHERE id = ? AND status = 'pending'
+            """,
+            (resource_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        conn.execute(
+            """
+            UPDATE Resource
+            SET status = ?
+            WHERE id = ? AND status = 'pending'
+            """,
+            (status, resource_id),
+        )
+        assignment_id = row["suggested_assignment_id"]
+        if status != "approved" or not assignment_id:
+            return True
+        still_there = conn.execute(
+            "SELECT 1 FROM Assignment WHERE id = ?",
+            (assignment_id,),
+        ).fetchone()
+        if still_there is None:
+            return True
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO AssignmentResource (assignment_id, resource_id)
+            VALUES (?, ?)
+            """,
+            (assignment_id, resource_id),
+        )
+        return True
 
 
 def add_resource(

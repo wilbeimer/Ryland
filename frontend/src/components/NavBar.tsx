@@ -9,17 +9,38 @@ const NAV_ITEMS = [
   { label: 'Account', available: true },
 ] as const
 
-export type NavLabel = (typeof NAV_ITEMS)[number]['label']
+export type NavLabel = (typeof NAV_ITEMS)[number]['label'] | 'Review'
 
 type NavBarProps = {
   active?: NavLabel
   onNavigate?: (label: NavLabel) => void
+  showAdmin?: boolean
 }
 
-export function NavBar({ active = 'Courses', onNavigate }: NavBarProps) {
+export function NavBar({
+  active = 'Courses',
+  onNavigate,
+  showAdmin = false,
+}: NavBarProps) {
   return (
     <nav className="nav-bar" aria-label="Primary">
       <ul className="nav-bar__list">
+        {showAdmin && (
+          <li>
+            <button
+              type="button"
+              className={
+                active === 'Review'
+                  ? 'nav-bar__item nav-bar__item--active'
+                  : 'nav-bar__item'
+              }
+              aria-current={active === 'Review' ? 'page' : undefined}
+              onClick={() => onNavigate?.('Review')}
+            >
+              Review
+            </button>
+          </li>
+        )}
         {NAV_ITEMS.map(({ label, available }) => {
           const isActive = label === active
 
