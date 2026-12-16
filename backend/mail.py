@@ -1,3 +1,4 @@
+import html
 import logging
 import os
 import smtplib
@@ -129,6 +130,7 @@ def _brevo_send(
                 "to": [{"email": to_email}],
                 "subject": subject,
                 "textContent": body,
+                "htmlContent": html.escape(body).replace("\n", "<br>"),
             },
             timeout=_BREVO_TIMEOUT_SECONDS,
         )

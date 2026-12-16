@@ -1,5 +1,6 @@
 """Brevo HTTPS mail. No network: httpx.post is mocked."""
 
+import html
 import logging
 
 import httpx
@@ -58,7 +59,9 @@ def test_brevo_request_uses_transactional_api(brevo_env, monkeypatch):
     assert captured["json"]["to"] == [{"email": "Ada@Example.com"}]
     assert captured["json"]["subject"] == "Verify your Ryland account"
     assert _VERIFY_URL in captured["json"]["textContent"]
-    assert "htmlContent" not in captured["json"]
+    assert captured["json"]["htmlContent"] == html.escape(
+        captured["json"]["textContent"]
+    ).replace("\n", "<br>")
 
 
 def test_brevo_errors_are_logged_without_the_api_key(
