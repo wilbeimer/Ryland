@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch, act_as_seed_user):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     monkeypatch.delenv("SMTP_FROM", raising=False)
     monkeypatch.delenv("SMTP_USER", raising=False)
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
     monkeypatch.delenv("RYLAND_DEV_SEED", raising=False)
     app.dependency_overrides.pop(get_current_user, None)
     init_db()
