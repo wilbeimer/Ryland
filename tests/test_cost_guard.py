@@ -1,4 +1,4 @@
-"""Invite-code sign-up and the daily Anthropic call cap."""
+"""Invite-code sign-up and the daily generation cap."""
 
 import re
 import sqlite3
@@ -148,7 +148,7 @@ def test_signin_restores_deleted_account_without_invite_code(
 
 
 def test_generate_per_user_daily_cap_returns_429(client: TestClient, monkeypatch):
-    monkeypatch.setenv("RYLAND_DAILY_LLM_CALLS_PER_USER", "1")
+    monkeypatch.setenv("RYLAND_DAILY_GENERATIONS_PER_USER", "1")
 
     def fake_run_generation(**kwargs):
         return AgentRunResult(course_id=None, summary="skipped", completed=True)

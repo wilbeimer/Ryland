@@ -11,8 +11,8 @@ SEEDED_USER_ID = "00000000-0000-0000-0000-000000000001"
 def clear_cost_guard_env(monkeypatch):
     """Keep invite and daily-cap env from a developer .env out of the suite."""
     monkeypatch.delenv("RYLAND_INVITE_CODE", raising=False)
-    monkeypatch.delenv("RYLAND_DAILY_LLM_CALLS_PER_USER", raising=False)
-    monkeypatch.delenv("RYLAND_DAILY_LLM_CALLS_TOTAL", raising=False)
+    monkeypatch.delenv("RYLAND_DAILY_GENERATIONS_PER_USER", raising=False)
+    monkeypatch.delenv("RYLAND_DAILY_GENERATIONS_TOTAL", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -176,12 +176,12 @@ def _ensure_resource_columns(conn: sqlite3.Connection) -> None:
 
 
 DAILY_LLM_LIMIT_DETAIL = "Daily limit reached, try again tomorrow"
-_DEFAULT_DAILY_LLM_CALLS_PER_USER = 10
-_DEFAULT_DAILY_LLM_CALLS_TOTAL = 100
+_DEFAULT_DAILY_GENERATIONS_PER_USER = 5
+_DEFAULT_DAILY_GENERATIONS_TOTAL = 25
 
 
 def _daily_llm_cap(name: str, default: int) -> int:
-    """Blank or unset uses ``default``. ``0`` allows no calls."""
+    """Blank or unset uses ``default``. ``0`` allows no generations."""
     raw = os.getenv(name)
     if raw is None or not raw.strip():
         return default
@@ -195,18 +195,18 @@ def _daily_llm_cap(name: str, default: int) -> int:
 
 
 def reserve_daily_llm_call(user_id: UUID) -> None:
-    """Count one user-triggered Anthropic request for the current UTC day.
+    """Count one user-triggered generation for the current UTC day.
 
     Raises ``DailyLlmLimitReached`` when the per-user or global cap is met.
     Call this once per generation request, not once per agent turn.
     """
     per_user = _daily_llm_cap(
-        "RYLAND_DAILY_LLM_CALLS_PER_USER",
-        _DEFAULT_DAILY_LLM_CALLS_PER_USER,
+        "RYLAND_DAILY_GENERATIONS_PER_USER",
+        _DEFAULT_DAILY_GENERATIONS_PER_USER,
     )
     total = _daily_llm_cap(
-        "RYLAND_DAILY_LLM_CALLS_TOTAL",
-        _DEFAULT_DAILY_LLM_CALLS_TOTAL,
+        "RYLAND_DAILY_GENERATIONS_TOTAL",
+        _DEFAULT_DAILY_GENERATIONS_TOTAL,
     )
     usage_date = datetime.now(UTC).date().isoformat()
     user_key = str(user_id)
