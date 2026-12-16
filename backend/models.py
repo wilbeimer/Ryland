@@ -41,6 +41,7 @@ class SignUpRequest(BaseModel):
     username: str
     password: SecretStr
     email: str
+    invite_code: str | None = None
 
     @field_validator("username")
     @classmethod

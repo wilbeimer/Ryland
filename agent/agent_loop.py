@@ -21,7 +21,8 @@ from agent.tools import (
     search_youtube,
     suggest_resource,
 )
-from backend.db import init_db
+from backend.db import DAILY_LLM_LIMIT_DETAIL, init_db, reserve_daily_llm_call
+from backend.exceptions import DailyLlmLimitReached
 
 load_dotenv()
 
@@ -363,11 +364,14 @@ def main(user_id: UUID | None = None):
     if not user_id:
         user_id = UUID("00000000-0000-0000-0000-000000000001")
 
+    task = input("> ")
+    try:
+        reserve_daily_llm_call(user_id)
+    except DailyLlmLimitReached:
+        raise SystemExit(DAILY_LLM_LIMIT_DETAIL) from None
     client = Anthropic(
         api_key=os.getenv("ANTHROPIC_API_KEY"),
     )
-
-    task = input("> ")
     run_agent(user_id=user_id, task=task, model=MODEL, client=client)
 
 
