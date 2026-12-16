@@ -11,9 +11,11 @@ export function SignUpPage({ onSignIn }: SignUpPageProps) {
   const usernameId = `${baseId}-username`
   const emailId = `${baseId}-email`
   const passwordId = `${baseId}-password`
+  const inviteCodeId = `${baseId}-invite-code`
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<SignUpResult | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -23,10 +25,12 @@ export function SignUpPage({ onSignIn }: SignUpPageProps) {
     setError(null)
     setSubmitting(true)
     try {
+      const trimmedInviteCode = inviteCode.trim()
       const created = await signUp({
         username: username.trim(),
         email: email.trim(),
         password,
+        ...(trimmedInviteCode ? { invite_code: trimmedInviteCode } : {}),
       })
       setResult(created)
     } catch (caught) {
@@ -115,6 +119,21 @@ export function SignUpPage({ onSignIn }: SignUpPageProps) {
                 maxLength={128}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
+              />
+            </div>
+            <div className="auth-page__field">
+              <label className="auth-page__label" htmlFor={inviteCodeId}>
+                Invite code
+              </label>
+              <input
+                id={inviteCodeId}
+                className="auth-page__input"
+                name="invite_code"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={inviteCode}
+                onChange={(event) => setInviteCode(event.target.value)}
               />
             </div>
             {error && (

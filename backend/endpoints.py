@@ -19,6 +19,7 @@ from backend.auth import (
     bearer_scheme,
     confirm_email_token,
     end_session,
+    enforce_invite_code,
     get_current_user,
     issue_password_reset_token,
     issue_verification_token,
@@ -29,6 +30,7 @@ from backend.auth import (
 )
 from backend.course_dates import DEFAULT_COURSE_COLOR, due_datetime_for_assignment
 from backend.db import (
+    DAILY_LLM_LIMIT_DETAIL,
     account_within_restore_window,
     add_assignment_to_db,
     add_course_to_db,
@@ -51,12 +53,14 @@ from backend.db import (
     get_week_schedule_context,
     get_weeks,
     init_db,
+    reserve_daily_llm_call,
     restore_account,
     soft_delete_account,
     update_course_color,
     update_user_password,
 )
 from backend.exceptions import (
+    DailyLlmLimitReached,
     DuplicateEmailError,
     DuplicateUsernameError,
     DuplicateWeekError,
@@ -511,6 +515,7 @@ def _require_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
 # AUTH
 @app.post("/auth/signup", response_model=SignUpOut, status_code=201)
 def sign_up(body: SignUpRequest):
+    enforce_invite_code(body.invite_code)
     try:
         user_id = create_account(
             user_id=uuid4(),
@@ -775,6 +780,11 @@ def start_course_generation(
                 status_code=409,
                 detail=f"A course build is already in progress: {active.job_id}",
             )
+        # One count per generation request. Later model turns share that count.
+        try:
+            reserve_daily_llm_call(user.id)
+        except DailyLlmLimitReached as exc:
+            raise HTTPException(status_code=429, detail=DAILY_LLM_LIMIT_DETAIL) from exc
         _jobs[job.job_id] = job
         snapshot = replace(job)
     response.headers["Location"] = f"/courses/generate/{job.job_id}"

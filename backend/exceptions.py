@@ -32,3 +32,7 @@ class DuplicateUsernameError(InvalidUserError):
 
 class DuplicateEmailError(InvalidUserError):
     pass
+
+
+class DailyLlmLimitReached(Exception):
+    """The per-user or global daily Anthropic call cap is already met."""

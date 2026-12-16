@@ -18,6 +18,7 @@ from backend.course_dates import (
 
 logger = logging.getLogger(__name__)
 from backend.exceptions import (
+    DailyLlmLimitReached,
     DuplicateEmailError,
     DuplicateUsernameError,
     DuplicateWeekError,
@@ -174,6 +175,75 @@ def _ensure_resource_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE Resource ADD COLUMN suggested_assignment_id TEXT")
 
 
+DAILY_LLM_LIMIT_DETAIL = "Daily limit reached, try again tomorrow"
+_DEFAULT_DAILY_GENERATIONS_PER_USER = 5
+_DEFAULT_DAILY_GENERATIONS_TOTAL = 25
+
+
+def _daily_llm_cap(name: str, default: int) -> int:
+    """Blank or unset uses ``default``. ``0`` allows no generations."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default
+    if value < 0:
+        return default
+    return value
+
+
+def reserve_daily_llm_call(user_id: UUID) -> None:
+    """Count one user-triggered generation for the current UTC day.
+
+    Raises ``DailyLlmLimitReached`` when the per-user or global cap is met.
+    Call this once per generation request, not once per agent turn.
+    """
+    per_user = _daily_llm_cap(
+        "RYLAND_DAILY_GENERATIONS_PER_USER",
+        _DEFAULT_DAILY_GENERATIONS_PER_USER,
+    )
+    total = _daily_llm_cap(
+        "RYLAND_DAILY_GENERATIONS_TOTAL",
+        _DEFAULT_DAILY_GENERATIONS_TOTAL,
+    )
+    usage_date = datetime.now(UTC).date().isoformat()
+    user_key = str(user_id)
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        user_row = conn.execute(
+            """
+            SELECT call_count
+            FROM DailyLlmCall
+            WHERE usage_date = ? AND user_id = ?
+            """,
+            (usage_date, user_key),
+        ).fetchone()
+        user_count = int(user_row["call_count"]) if user_row else 0
+        total_count = int(
+            conn.execute(
+                """
+                SELECT COALESCE(SUM(call_count), 0) AS call_count
+                FROM DailyLlmCall
+                WHERE usage_date = ?
+                """,
+                (usage_date,),
+            ).fetchone()["call_count"]
+        )
+        if user_count >= per_user or total_count >= total:
+            raise DailyLlmLimitReached(DAILY_LLM_LIMIT_DETAIL)
+        conn.execute(
+            """
+            INSERT INTO DailyLlmCall (usage_date, user_id, call_count)
+            VALUES (?, ?, 1)
+            ON CONFLICT(usage_date, user_id)
+            DO UPDATE SET call_count = call_count + 1
+            """,
+            (usage_date, user_key),
+        )
+
+
 def init_db():
     with get_conn() as conn:
         conn.executescript("""
@@ -288,6 +358,13 @@ def init_db():
                 PRIMARY KEY (assignment_id, resource_id),
                 FOREIGN KEY (assignment_id) REFERENCES Assignment(id) ON DELETE CASCADE,
                 FOREIGN KEY (resource_id) REFERENCES Resource(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS DailyLlmCall (
+                usage_date TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                call_count INTEGER NOT NULL CHECK (call_count >= 0),
+                PRIMARY KEY (usage_date, user_id)
             );
             """)
         _ensure_user_columns(conn)

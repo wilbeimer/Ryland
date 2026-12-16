@@ -22,6 +22,7 @@ from backend.models import User
 from backend.passwords import hash_password, hash_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
+INVITE_CODE_DETAIL = "A valid invite code is required"
 _VERIFICATION_TTL = timedelta(hours=24)
 _RESET_TTL = timedelta(hours=1)
 _RESET_COOLDOWN = timedelta(seconds=60)
@@ -31,6 +32,20 @@ _SESSION_TTL = timedelta(days=14)
 def _public_base() -> str:
     base = os.getenv("APP_PUBLIC_URL", "http://localhost:5173").strip().rstrip("/")
     return base or "http://localhost:5173"
+
+
+def enforce_invite_code(provided: str | None) -> None:
+    """Reject sign-up when ``RYLAND_INVITE_CODE`` is set and does not match.
+
+    Unset or blank leaves sign-up open. Comparison is constant-time.
+    """
+    expected = os.getenv("RYLAND_INVITE_CODE", "").strip()
+    if not expected:
+        return
+    candidate = (provided or "").strip()
+    if secrets.compare_digest(candidate.encode(), expected.encode()):
+        return
+    raise HTTPException(status_code=403, detail=INVITE_CODE_DETAIL)
 
 
 def verification_link(token: str) -> str:

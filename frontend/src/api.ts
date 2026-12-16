@@ -762,6 +762,7 @@ export async function signUp(body: {
   username: string
   password: string
   email: string
+  invite_code?: string
 }): Promise<SignUpResult> {
   const response = await apiFetch(`${API_BASE}/auth/signup`, {
     method: 'POST',
