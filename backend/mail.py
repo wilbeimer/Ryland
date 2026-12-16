@@ -22,8 +22,9 @@ def send_verification_email(
 
     Uses Brevo when ``BREVO_API_KEY`` is set, otherwise SMTP when
     ``SMTP_HOST`` is set. Returns ``sent`` when the message is accepted.
-    When neither provider is configured, the From address is unset, or the
-    send fails, the link is printed to the console and this returns ``logged``.
+    When neither provider is configured, or the send fails, the link is
+    printed to the console and this returns ``logged``. A Brevo key with
+    no From address is logged without the link and returns ``logged``.
     """
     body = (
         "Confirm your Ryland account by opening this link:\n\n"
@@ -79,7 +80,11 @@ def _deliver(
     api_key = os.getenv("BREVO_API_KEY", "").strip()
     if api_key:
         if not sender:
-            _log_line(unconfigured_line)
+            logger.error(
+                "BREVO_API_KEY is set but SMTP_FROM and SMTP_USER are empty; "
+                "mail not sent to %s",
+                to_email,
+            )
             return "logged"
         try:
             _brevo_send(api_key, sender, to_email, subject, body)
