@@ -48,6 +48,7 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr("backend.db.get_conn", connect)
     monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
     monkeypatch.delenv("RYLAND_DEV_SEED", raising=False)
     from backend import endpoints
 

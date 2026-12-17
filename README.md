@@ -159,7 +159,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The home page asks you to sign in. After seeding with `RYLAND_DEV_SEED=1`, use username `test` and password `password`, or create an account. New accounts stay signed out until the verification link is opened (`/verify-email?token=...`). With SMTP unset, that link is printed in the API terminal. If sign-in says the email is not confirmed yet, use Resend verification email on that page. Signing up again with the same username and email works once that link has expired. Forgot password? on the sign-in page asks for an email and, for a verified account, prints or sends a reset link that includes the username.
+Open `http://localhost:5173`. The home page asks you to sign in. After seeding with `RYLAND_DEV_SEED=1`, use username `test` and password `password`, or create an account. New accounts stay signed out until the verification link is opened (`/verify-email?token=...`). With Brevo and SMTP unset, that link is printed in the API terminal. If sign-in says the email is not confirmed yet, use Resend verification email on that page. Signing up again with the same username and email works once that link has expired. Forgot password? on the sign-in page asks for an email and, for a verified account, prints or sends a reset link that includes the username.
 
 The `/api` proxy only works on the Vite dev server in this setup: it forwards `/api` to `http://127.0.0.1:8000` so the page can call the API without CORS. A static `dist/` deploy does not get that proxy; set `VITE_API_BASE_URL` to the API origin (for example `http://localhost:8000`) before `npm run build` if you need that path. The browser stores the session token in `localStorage` and sends `Authorization: Bearer`.
 
@@ -177,15 +177,16 @@ Put `CORS_ORIGINS` and `ANTHROPIC_API_KEY` in a `.env` file in the repository ro
 
 ### Email verification
 
-Sign-up sends a confirmation link. The account cannot sign in until that link is opened. Copy `.env.example` to `.env` and leave the SMTP variables empty to print the link in the API console. To send mail, set a free SMTP account (a Gmail address with an [app password](https://support.google.com/accounts/answer/185833) works):
+Sign-up sends a confirmation link. The account cannot sign in until that link is opened. Copy `.env.example` to `.env`. Leave `BREVO_API_KEY` and the SMTP variables unset to print the link in the API console. To send mail over HTTPS, set `BREVO_API_KEY` and `SMTP_FROM` (that address must be verified in Brevo as a single sender). Otherwise set a free SMTP account (a Gmail address with an [app password](https://support.google.com/accounts/answer/185833) works):
 
 | Variable | Purpose |
 | --- | --- |
-| `SMTP_HOST` | SMTP server. Unset means log the link instead of sending. |
+| `BREVO_API_KEY` | Brevo transactional API key. When set, mail is sent over HTTPS and SMTP is not used. Never commit this. |
+| `SMTP_HOST` | SMTP server, used only when `BREVO_API_KEY` is unset. Unset means log the link instead of sending. |
 | `SMTP_PORT` | Default `587` (STARTTLS). Use `465` for implicit TLS. |
 | `SMTP_USER` | SMTP username, often the mailbox address. |
 | `SMTP_PASSWORD` | SMTP password or app password. Never commit this. |
-| `SMTP_FROM` | From address. Falls back to `SMTP_USER`. |
+| `SMTP_FROM` | From address for Brevo and SMTP. Falls back to `SMTP_USER`. |
 | `APP_PUBLIC_URL` | Origin used in verification and password-reset links. Default `http://localhost:5173`. |
 
 `.env` is gitignored. Do not commit real passwords.
@@ -360,7 +361,7 @@ Active development. What works today:
 - `POST /courses/generate` to start that agent from a page, plus a status poll
 - A read/write HTTP API scoped to the signed-in user
 - Submission storage: each attempt is a new row, and `grade` stays empty
-- Username/password sign-in, email confirmation, and password reset over SMTP (or the API console when SMTP is unset)
+- Username/password sign-in, email confirmation, and password reset over Brevo or SMTP (or the API console when neither is set)
 - CORS for a local Vite origin
 - A TypeScript courses home page that lists courses from the API
 - Sign-in, sign-up, email verification, and password reset pages
