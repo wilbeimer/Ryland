@@ -470,6 +470,7 @@ def test_cors_preflight_allows_local_vite(client):
 
 
 def test_allowed_origins_reads_env(monkeypatch):
+    monkeypatch.delenv("APP_PUBLIC_URL", raising=False)
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173, http://127.0.0.1:4173")
     assert allowed_origins() == ["http://localhost:5173", "http://127.0.0.1:4173"]
 
@@ -478,6 +479,13 @@ def test_allowed_origins_reads_env(monkeypatch):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://ryland.example/")
+    assert allowed_origins() == ["https://ryland.example"]
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example, https://ryland.example/")
+    assert allowed_origins() == ["https://app.example", "https://ryland.example"]
 
 
 def test_learner_brief_includes_what_the_agent_asks_for():

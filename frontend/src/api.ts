@@ -102,10 +102,13 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(
-  /\/$/,
-  '',
-)
+/** API origin for fetch. Unset or blank keeps the Vite `/api` proxy. */
+export function apiBaseUrl(configured: string | undefined): string {
+  const trimmed = (configured ?? '').trim().replace(/\/+$/, '')
+  return trimmed || '/api'
+}
+
+const API_BASE = apiBaseUrl(import.meta.env.VITE_API_BASE_URL)
 
 async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)

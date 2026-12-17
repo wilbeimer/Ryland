@@ -10,7 +10,15 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Response
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials
 
@@ -108,6 +116,7 @@ from backend.models import (
     WeekOut,
 )
 from backend.passwords import hash_password, is_password_hash, verify_password
+from backend.rate_limit import enforce_auth_rate_limit
 from backend.resources import (
     list_pending_resources,
     recheck_stale_assignment_resources,
@@ -126,14 +135,38 @@ load_dotenv()
 app = FastAPI(lifespan=lifespan)
 logger = logging.getLogger(__name__)
 
-_DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+_DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+
+
+def _browser_origin(value: str) -> str | None:
+    cleaned = value.strip().rstrip("/")
+    return cleaned or None
 
 
 def allowed_origins() -> list[str]:
+    """Browser origins allowed to call the API.
+
+    ``CORS_ORIGINS`` is a comma-separated list. ``APP_PUBLIC_URL`` is included
+    when set, without a trailing slash. When neither is set, local Vite
+    origins stay allowed.
+    """
+    configured: list[str] = []
     raw = os.getenv("CORS_ORIGINS")
-    if raw is None or not raw.strip():
-        raw = _DEFAULT_CORS_ORIGINS
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+    if raw and raw.strip():
+        configured.extend(
+            origin
+            for origin in (_browser_origin(part) for part in raw.split(","))
+            if origin
+        )
+    public = _browser_origin(os.getenv("APP_PUBLIC_URL", ""))
+    if public and public not in configured:
+        configured.append(public)
+    if not configured:
+        return list(_DEFAULT_CORS_ORIGINS)
+    return configured
 
 
 app.add_middleware(
@@ -514,7 +547,8 @@ def _require_admin(user: Annotated[User, Depends(get_current_user)]) -> User:
 
 # AUTH
 @app.post("/auth/signup", response_model=SignUpOut, status_code=201)
-def sign_up(body: SignUpRequest):
+def sign_up(body: SignUpRequest, request: Request):
+    enforce_auth_rate_limit(request, "signup")
     enforce_invite_code(body.invite_code)
     try:
         user_id = create_account(
@@ -575,7 +609,8 @@ def verify_email(body: VerifyEmailRequest):
 
 
 @app.post("/auth/signin", response_model=SignInOut)
-def sign_in(body: SignInRequest):
+def sign_in(body: SignInRequest, request: Request):
+    enforce_auth_rate_limit(request, "signin")
     user = get_user_by_username(body.username)
     password = body.password.get_secret_value()
     stored = user.password.get_secret_value() if user is not None else None
@@ -663,7 +698,12 @@ _FORGOT_PASSWORD_DETAIL = "If an account exists, we sent an email"
 
 
 @app.post("/auth/forgot", response_model=ForgotPasswordOut)
-def forgot_password(body: ForgotPasswordRequest, background_tasks: BackgroundTasks):
+def forgot_password(
+    body: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    request: Request,
+):
+    enforce_auth_rate_limit(request, "forgot")
     user = get_user_by_email(body.email)
     if (
         user is not None
@@ -683,7 +723,8 @@ def forgot_password(body: ForgotPasswordRequest, background_tasks: BackgroundTas
 
 
 @app.post("/auth/reset", response_model=ResetPasswordOut)
-def reset_password(body: ResetPasswordRequest):
+def reset_password(body: ResetPasswordRequest, request: Request):
+    enforce_auth_rate_limit(request, "reset")
     if not reset_password_with_token(body.token, body.password.get_secret_value()):
         raise HTTPException(
             status_code=400,
