@@ -31,18 +31,32 @@ def _positive_int(name: str, default: int) -> int:
     return value
 
 
+def _trust_proxy_headers() -> bool:
+    return os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _header_ip(value: str) -> str | None:
+    first = value.split(",")[0].strip()
+    if first and len(first) <= 128:
+        return first
+    return None
+
+
 def _client_ip(request: Request) -> str:
     """Address used as the rate-limit key.
 
-    Railway's proxy sets ``X-Forwarded-For`` to the connecting client, so the
-    first address in that header is the client. Local dev and the test client
-    omit the header and use the socket peer.
+    Proxy headers are ignored unless ``TRUST_PROXY_HEADERS`` is set. Set it on
+    Railway: the edge proxy overwrites ``X-Real-IP``. That value is preferred
+    over the first ``X-Forwarded-For`` address. Local dev and the test client
+    leave the flag unset and use the socket peer.
     """
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first and len(first) <= 128:
-            return first
+    if _trust_proxy_headers():
+        real_ip = _header_ip(request.headers.get("x-real-ip", ""))
+        if real_ip:
+            return real_ip
+        forwarded = _header_ip(request.headers.get("x-forwarded-for", ""))
+        if forwarded:
+            return forwarded
     if request.client is not None and request.client.host:
         return request.client.host
     return "unknown"

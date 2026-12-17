@@ -21,6 +21,7 @@ def isolate_auth_rate_limit(monkeypatch):
     """Drop developer rate-limit settings and counters between tests."""
     monkeypatch.delenv("AUTH_RATE_LIMIT", raising=False)
     monkeypatch.delenv("AUTH_RATE_WINDOW_SECONDS", raising=False)
+    monkeypatch.delenv("TRUST_PROXY_HEADERS", raising=False)
     reset_auth_rate_limits()
     yield
     reset_auth_rate_limits()

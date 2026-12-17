@@ -68,16 +68,38 @@ def test_auth_routes_return_429_when_rate_limited(client: TestClient, monkeypatc
     assert blocked.status_code == 429
     assert blocked.json()["detail"] == AUTH_RATE_LIMIT_DETAIL
 
+    forged = {"X-Real-IP": "203.0.113.8", "X-Forwarded-For": "198.51.100.20"}
+    assert client.post("/auth/signin", json=sign_in, headers=forged).status_code == 429
+
     reset_auth_rate_limits()
-    forwarded = {"X-Forwarded-For": "203.0.113.8, 10.0.0.4"}
+    assert client.post("/auth/resend", json=sign_in).status_code == 401
+    assert client.post("/auth/resend", json=sign_in).status_code == 429
+
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "1")
+    reset_auth_rate_limits()
+    preferred = {"X-Real-IP": "203.0.113.8", "X-Forwarded-For": "198.51.100.20"}
     assert (
-        client.post("/auth/signin", json=sign_in, headers=forwarded).status_code == 401
+        client.post("/auth/signin", json=sign_in, headers=preferred).status_code == 401
+    )
+    same_real_ip = {"X-Real-IP": "203.0.113.8", "X-Forwarded-For": "198.51.100.99"}
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=same_real_ip).status_code
+        == 429
+    )
+    forwarded_only = {"X-Forwarded-For": "203.0.113.9, 10.0.0.4"}
+    other_forwarded = {"X-Forwarded-For": "203.0.113.10"}
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=forwarded_only).status_code
+        == 401
     )
     assert (
-        client.post("/auth/signin", json=sign_in, headers=forwarded).status_code == 429
+        client.post("/auth/signin", json=sign_in, headers=other_forwarded).status_code
+        == 401
     )
-    other = {"X-Forwarded-For": "203.0.113.9"}
-    assert client.post("/auth/signin", json=sign_in, headers=other).status_code == 401
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=forwarded_only).status_code
+        == 429
+    )
 
     reset_auth_rate_limits()
     signup = {

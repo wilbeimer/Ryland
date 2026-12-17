@@ -577,7 +577,8 @@ def sign_up(body: SignUpRequest, request: Request):
 
 
 @app.post("/auth/resend", response_model=SignUpOut)
-def resend_verification(body: SignInRequest):
+def resend_verification(body: SignInRequest, request: Request):
+    enforce_auth_rate_limit(request, "resend")
     user = get_user_by_username(body.username)
     password = body.password.get_secret_value()
     stored = user.password.get_secret_value() if user is not None else None

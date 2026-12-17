@@ -362,7 +362,7 @@ Active development. What works today:
 - A read/write HTTP API scoped to the signed-in user
 - Submission storage: each attempt is a new row, and `grade` stays empty
 - Username/password sign-in, email confirmation, and password reset over Brevo or SMTP (or the API console when neither is set)
-- In-process rate limits on sign-in, sign-up, and password reset
+- In-process rate limits on sign-in, resend, sign-up, and password reset
 - CORS for configured origins (local Vite origins by default)
 - A TypeScript courses home page that lists courses from the API
 - Sign-in, sign-up, email verification, and password reset pages
