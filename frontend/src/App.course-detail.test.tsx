@@ -106,12 +106,14 @@ describe('course detail', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: COURSE.name }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'Week 1' })).toBeInTheDocument()
+    const weekHeading = await screen.findByRole('heading', {
+      level: 2,
+      name: 'Week 1',
+    })
 
-    const week = screen.getByRole('heading', { level: 2, name: 'Week 1' })
-      .closest('section')
+    const week = weekHeading.closest('section')
     expect(week).not.toBeNull()
-    const cards = within(week as HTMLElement).getAllByRole('heading', {
+    const cards = await within(week as HTMLElement).findAllByRole('heading', {
       level: 3,
     })
     expect(cards.map((node) => node.textContent)).toEqual([
