@@ -8,9 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import db
-from backend.auth import get_current_user
+from backend.auth import get_current_user, password_reset_link, verification_link
 from backend.db import init_db
 from backend.endpoints import app
+from backend.rate_limit import AUTH_RATE_LIMIT_DETAIL, reset_auth_rate_limits
 
 
 @pytest.fixture
@@ -46,6 +47,82 @@ def _verification_token(capsys: pytest.CaptureFixture[str]) -> str:
     match = re.search(r"token=([^&\s]+)", output)
     assert match, output
     return match.group(1)
+
+
+def test_public_links_strip_trailing_slash(monkeypatch):
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://ryland.example/")
+    assert verification_link("tok") == "https://ryland.example/verify-email?token=tok"
+    assert (
+        password_reset_link("tok") == "https://ryland.example/reset-password?token=tok"
+    )
+
+    monkeypatch.setenv("APP_PUBLIC_URL", "   ")
+    assert verification_link("tok").startswith("http://localhost:5173/verify-email?")
+
+
+def test_auth_routes_return_429_when_rate_limited(client: TestClient, monkeypatch):
+    monkeypatch.setenv("AUTH_RATE_LIMIT", "1")
+    sign_in = {"username": "nobody", "password": "wrong-password-1"}
+    assert client.post("/auth/signin", json=sign_in).status_code == 401
+    blocked = client.post("/auth/signin", json=sign_in)
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"] == AUTH_RATE_LIMIT_DETAIL
+
+    forged = {"X-Real-IP": "203.0.113.8", "X-Forwarded-For": "198.51.100.20"}
+    assert client.post("/auth/signin", json=sign_in, headers=forged).status_code == 429
+
+    reset_auth_rate_limits()
+    assert client.post("/auth/resend", json=sign_in).status_code == 401
+    assert client.post("/auth/resend", json=sign_in).status_code == 429
+
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "1")
+    reset_auth_rate_limits()
+    preferred = {"X-Real-IP": "203.0.113.8", "X-Forwarded-For": "198.51.100.20"}
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=preferred).status_code == 401
+    )
+    same_real_ip = {"X-Real-IP": "203.0.113.8", "X-Forwarded-For": "198.51.100.99"}
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=same_real_ip).status_code
+        == 429
+    )
+    forwarded_only = {"X-Forwarded-For": "203.0.113.9, 10.0.0.4"}
+    other_forwarded = {"X-Forwarded-For": "203.0.113.10"}
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=forwarded_only).status_code
+        == 401
+    )
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=other_forwarded).status_code
+        == 401
+    )
+    assert (
+        client.post("/auth/signin", json=sign_in, headers=forwarded_only).status_code
+        == 429
+    )
+
+    reset_auth_rate_limits()
+    signup = {
+        "username": "ada",
+        "password": "correct-horse",
+        "email": "ada@example.com",
+    }
+    assert client.post("/auth/signup", json=signup).status_code == 201
+    second = client.post(
+        "/auth/signup",
+        json={**signup, "username": "ada2", "email": "ada2@example.com"},
+    )
+    assert second.status_code == 429
+
+    reset_auth_rate_limits()
+    forgot = {"email": "ada@example.com"}
+    assert client.post("/auth/forgot", json=forgot).status_code == 200
+    assert client.post("/auth/forgot", json=forgot).status_code == 429
+
+    reset_auth_rate_limits()
+    reset = {"token": "not-a-real-token", "password": "correct-horse"}
+    assert client.post("/auth/reset", json=reset).status_code == 400
+    assert client.post("/auth/reset", json=reset).status_code == 429
 
 
 def test_signup_verify_and_signin(

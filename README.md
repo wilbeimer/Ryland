@@ -165,7 +165,7 @@ The `/api` proxy only works on the Vite dev server in this setup: it forwards `/
 
 ### Call it from a local page
 
-If the page talks to the API on another origin directly (not through the Vite `/api` proxy), the API sends CORS headers. The default allows `http://localhost:5173` and `http://127.0.0.1:5173`. Set a comma-separated list to change that:
+If the page talks to the API on another origin directly (not through the Vite `/api` proxy), the API sends CORS headers. The default allows `http://localhost:5173` and `http://127.0.0.1:5173`. Set a comma-separated list to change that. `APP_PUBLIC_URL` is allowed as well when it is set, so a production site origin does not need to be repeated:
 
 ```bash
 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
@@ -187,7 +187,7 @@ Sign-up sends a confirmation link. The account cannot sign in until that link is
 | `SMTP_USER` | SMTP username, often the mailbox address. |
 | `SMTP_PASSWORD` | SMTP password or app password. Never commit this. |
 | `SMTP_FROM` | From address for Brevo and SMTP. Falls back to `SMTP_USER`. |
-| `APP_PUBLIC_URL` | Origin used in verification and password-reset links. Default `http://localhost:5173`. |
+| `APP_PUBLIC_URL` | Public site origin for verification and password-reset links, and an allowed CORS origin. A trailing slash is ignored. Default `http://localhost:5173`. |
 
 `.env` is gitignored. Do not commit real passwords.
 
@@ -362,14 +362,15 @@ Active development. What works today:
 - A read/write HTTP API scoped to the signed-in user
 - Submission storage: each attempt is a new row, and `grade` stays empty
 - Username/password sign-in, email confirmation, and password reset over Brevo or SMTP (or the API console when neither is set)
-- CORS for a local Vite origin
+- In-process rate limits on sign-in, resend, sign-up, and password reset
+- CORS for configured origins (local Vite origins by default)
 - A TypeScript courses home page that lists courses from the API
 - Sign-in, sign-up, email verification, and password reset pages
 - CI for lint, format, backend tests, and the frontend build
 
 Not built yet:
 
-- OAuth and rate limiting
+- OAuth
 - Grading (submission text is stored; nothing scores a submission yet)
 - Course detail / generate / assignment pages beyond the home list
 - Retrieval over external learning resources
