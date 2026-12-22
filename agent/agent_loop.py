@@ -27,7 +27,9 @@ from backend.exceptions import DailyLlmLimitReached
 load_dotenv()
 
 # Course generator agent turn cap. Override with AGENT_MAX_ITERATIONS.
-MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "20"))
+MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "48"))
+# Output budget per model call, enough for a week's rubrics and quiz questions.
+MAX_TOKENS = 4096
 MODEL = "claude-haiku-4-5"
 CONTEXT_FILE = Path(__file__).resolve().parent / "CONTEXT.md"
 
@@ -104,7 +106,7 @@ class Agent:
     def make_call(self, messages):
         if type(self.client) is Anthropic:
             message = self.client.messages.create(
-                max_tokens=1024,
+                max_tokens=MAX_TOKENS,
                 messages=messages,
                 tools=self.tools,
                 model=self.model,

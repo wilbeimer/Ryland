@@ -142,6 +142,8 @@ TOOLS = [
         "name": "create_assignment",
         "description": (
             "Creates a new assignment within a week and adds it to the database. "
+            "Each week should have 2 to 4 text assignments, scaled to the learner's time, "
+            "then one quiz. "
             "A quiz is a post-learning test of only that week's taught material: "
             "create it after the week's text work, give it a later due date, and "
             "never use it as a diagnostic or pre-test of prior knowledge. "

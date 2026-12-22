@@ -234,7 +234,7 @@ Then, from the repository root:
 python -m agent.agent_loop
 ```
 
-Type a learning goal at the prompt. The agent asks follow-up questions in the terminal when it needs your level, available time, the current date, or your timezone. It then creates the course in `backend/curriculum.db`. The model is `claude-haiku-4-5`, and a run stops after 10 turns.
+Type a learning goal at the prompt. The agent asks follow-up questions in the terminal when it needs your level, available time, the current date, or your timezone. It then creates the course in `backend/curriculum.db`. The model is `claude-haiku-4-5`, and a run stops after 48 turns unless `AGENT_MAX_ITERATIONS` is set.
 
 ### Test the generate endpoint
 
