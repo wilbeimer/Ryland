@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import threading
 import time
@@ -5,15 +6,18 @@ from contextlib import contextmanager
 from uuid import UUID, uuid4
 
 import pytest
+from anthropic import Anthropic
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from agent.agent_loop import (
     CONTEXT_FILE,
     MAX_ITERATIONS,
+    MAX_TOKENS,
     Agent,
     AgentRunResult,
     AskCancelled,
+    _parse_max_iterations,
     learner_brief,
     run_agent,
     run_generation,
@@ -801,3 +805,45 @@ def test_context_file_does_not_depend_on_cwd(tmp_path, monkeypatch):
     )
     assert CONTEXT_FILE.is_file()
     assert "course-building agent" in agent.system_prompt
+
+
+def test_default_generation_limits():
+    assert _parse_max_iterations(None) == 48
+    assert _parse_max_iterations("") == 48
+    assert _parse_max_iterations("   ") == 48
+    assert _parse_max_iterations("12") == 12
+    assert MAX_TOKENS == 4096
+    assert MAX_ITERATIONS == _parse_max_iterations(os.getenv("AGENT_MAX_ITERATIONS"))
+
+
+def test_make_call_uses_configured_max_tokens(monkeypatch):
+    captured = {}
+
+    class _Response:
+        def __init__(self):
+            self.content = []
+
+    def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _Response()
+
+    client = Anthropic(api_key="test-key")
+    monkeypatch.setattr(client.messages, "create", fake_create)
+    agent = Agent(
+        user_id=SEEDED_USER,
+        client=client,
+        model="claude-haiku-4-5",
+        context_file=CONTEXT_FILE,
+    )
+    agent.make_call([{"role": "user", "content": "build"}])
+    assert captured["max_tokens"] == MAX_TOKENS
+    assert captured["model"] == "claude-haiku-4-5"
+
+
+def test_context_asks_for_several_text_assignments_per_week():
+    prompt = CONTEXT_FILE.read_text()
+    assert "2 to 4 text assignments" in prompt
+    assert "time the learner has" in prompt
+    assert "one post-learning quiz" in prompt
+    assert "later due date" in prompt
+    assert "never a diagnostic or pre-test" in prompt
