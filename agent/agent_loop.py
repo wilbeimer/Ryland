@@ -27,7 +27,18 @@ from backend.exceptions import DailyLlmLimitReached
 load_dotenv()
 
 # Course generator agent turn cap. Override with AGENT_MAX_ITERATIONS.
-MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "48"))
+_DEFAULT_MAX_ITERATIONS = 48
+
+
+def _parse_max_iterations(raw: str | None) -> int:
+    """Blank or unset uses the default turn cap."""
+    text = (raw or "").strip()
+    if not text:
+        return _DEFAULT_MAX_ITERATIONS
+    return int(text)
+
+
+MAX_ITERATIONS = _parse_max_iterations(os.getenv("AGENT_MAX_ITERATIONS"))
 # Output budget per model call, enough for a week's rubrics and quiz questions.
 MAX_TOKENS = 4096
 MODEL = "claude-haiku-4-5"

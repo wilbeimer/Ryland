@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import threading
 import time
@@ -12,9 +13,11 @@ from pydantic import SecretStr
 from agent.agent_loop import (
     CONTEXT_FILE,
     MAX_ITERATIONS,
+    MAX_TOKENS,
     Agent,
     AgentRunResult,
     AskCancelled,
+    _parse_max_iterations,
     learner_brief,
     run_agent,
     run_generation,
@@ -804,18 +807,13 @@ def test_context_file_does_not_depend_on_cwd(tmp_path, monkeypatch):
     assert "course-building agent" in agent.system_prompt
 
 
-def test_default_generation_limits(monkeypatch):
-    import importlib
-
-    import agent.agent_loop as loop
-
-    monkeypatch.delenv("AGENT_MAX_ITERATIONS", raising=False)
-    reloaded = importlib.reload(loop)
-    try:
-        assert reloaded.MAX_ITERATIONS == 48
-        assert reloaded.MAX_TOKENS == 4096
-    finally:
-        importlib.reload(loop)
+def test_default_generation_limits():
+    assert _parse_max_iterations(None) == 48
+    assert _parse_max_iterations("") == 48
+    assert _parse_max_iterations("   ") == 48
+    assert _parse_max_iterations("12") == 12
+    assert MAX_TOKENS == 4096
+    assert MAX_ITERATIONS == _parse_max_iterations(os.getenv("AGENT_MAX_ITERATIONS"))
 
 
 def test_make_call_uses_configured_max_tokens(monkeypatch):
@@ -838,7 +836,7 @@ def test_make_call_uses_configured_max_tokens(monkeypatch):
         context_file=CONTEXT_FILE,
     )
     agent.make_call([{"role": "user", "content": "build"}])
-    assert captured["max_tokens"] == 4096
+    assert captured["max_tokens"] == MAX_TOKENS
     assert captured["model"] == "claude-haiku-4-5"
 
 
