@@ -573,6 +573,22 @@ def recheck_stale_assignment_resources(assignment_id) -> None:
         _store_recheck(row["id"], result.outcome, checked_at)
 
 
+def recheck_stale_course_resources(course_id) -> None:
+    """Recheck stale usable links attached to any assignment in the course."""
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT a.id
+            FROM Assignment a
+            JOIN Week w ON a.week_id = w.id
+            WHERE w.course_id = ?
+            """,
+            (str(course_id),),
+        ).fetchall()
+    for row in rows:
+        recheck_stale_assignment_resources(row["id"])
+
+
 def resources_for_assignment(assignment_id) -> list[dict]:
     """Usable catalog rows linked to an assignment, with URLs.
 
@@ -600,6 +616,68 @@ def resources_for_assignment(assignment_id) -> list[dict]:
         }
         for row in rows
     ]
+
+
+def resources_for_course(course_id) -> list[dict]:
+    """Usable resources for a course, grouped by week and assignment.
+
+    Only approved rows whose stored link check is ok are included. Weeks and
+    assignments with no usable resources are omitted. This does not call the
+    network.
+    """
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT
+                w.week_number AS week_number,
+                a.id AS assignment_id,
+                a.name AS assignment_name,
+                r.id AS resource_id,
+                r.title AS title,
+                r.type AS type,
+                r.url AS url
+            FROM Week w
+            JOIN Assignment a ON a.week_id = w.id
+            JOIN AssignmentResource ar ON ar.assignment_id = a.id
+            JOIN Resource r ON r.id = ar.resource_id
+            WHERE w.course_id = ?
+              AND {USABLE_RESOURCE_WHERE}
+            ORDER BY w.week_number,
+                     CASE a.type WHEN 'text' THEN 0 WHEN 'quiz' THEN 1 ELSE 2 END,
+                     a.due_date,
+                     r.title COLLATE NOCASE
+            """,
+            (str(course_id),),
+        ).fetchall()
+    weeks: list[dict] = []
+    week_index: dict[int, dict] = {}
+    assignment_index: dict[str, dict] = {}
+    for row in rows:
+        week_number = int(row["week_number"])
+        week = week_index.get(week_number)
+        if week is None:
+            week = {"week_number": week_number, "assignments": []}
+            week_index[week_number] = week
+            weeks.append(week)
+        assignment_id = row["assignment_id"]
+        assignment = assignment_index.get(assignment_id)
+        if assignment is None:
+            assignment = {
+                "id": assignment_id,
+                "name": row["assignment_name"],
+                "resources": [],
+            }
+            assignment_index[assignment_id] = assignment
+            week["assignments"].append(assignment)
+        assignment["resources"].append(
+            {
+                "id": row["resource_id"],
+                "title": row["title"],
+                "type": row["type"],
+                "url": row["url"],
+            }
+        )
+    return weeks
 
 
 def usable_resources() -> list[Resource]:

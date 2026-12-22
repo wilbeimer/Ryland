@@ -11,6 +11,7 @@ import { AssignmentPage } from './components/AssignmentPage'
 import { CalendarPage } from './components/CalendarPage'
 import { CourseCard } from './components/CourseCard'
 import { CoursePage } from './components/CoursePage'
+import { CourseResourcesPage } from './components/CourseResourcesPage'
 import { ForgotPasswordPage } from './components/ForgotPasswordPage'
 import { GeneratePage } from './components/GeneratePage'
 import { NavBar, type NavLabel } from './components/NavBar'
@@ -44,6 +45,7 @@ type View =
   | { kind: 'settings' }
   | { kind: 'review' }
   | { kind: 'course'; course: Course }
+  | { kind: 'course-resources'; course: Course }
   | { kind: 'assignment'; assignmentId: string }
 
 type ReturnView =
@@ -70,6 +72,14 @@ function readAssignmentIdFromUrl(): string | null {
 function readCalendarFromUrl(): boolean {
   try {
     return new URLSearchParams(window.location.search).get('view') === 'calendar'
+  } catch {
+    return false
+  }
+}
+
+function readCourseResourcesFromUrl(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('view') === 'resources'
   } catch {
     return false
   }
@@ -116,6 +126,7 @@ function writeDetailToUrl(detail: {
   courseId?: string | null
   assignmentId?: string | null
   calendar?: boolean
+  resources?: boolean
 }): void {
   const url = new URL(window.location.href)
   url.searchParams.delete('course')
@@ -125,6 +136,9 @@ function writeDetailToUrl(detail: {
     url.searchParams.set('assignment', detail.assignmentId)
   } else if (detail.courseId) {
     url.searchParams.set('course', detail.courseId)
+    if (detail.resources) {
+      url.searchParams.set('view', 'resources')
+    }
   } else if (detail.calendar) {
     url.searchParams.set('view', 'calendar')
   }
@@ -228,7 +242,11 @@ export default function App() {
         if (courseId) {
           const match = courses.find((course) => course.id === courseId)
           if (match) {
-            setView({ kind: 'course', course: match })
+            setView(
+              readCourseResourcesFromUrl()
+                ? { kind: 'course-resources', course: match }
+                : { kind: 'course', course: match },
+            )
             return
           }
           writeDetailToUrl({})
@@ -290,7 +308,11 @@ export default function App() {
               (course) => course.id === courseId,
             )
             if (match) {
-              setView({ kind: 'course', course: match })
+              setView(
+                readCourseResourcesFromUrl()
+                  ? { kind: 'course-resources', course: match }
+                  : { kind: 'course', course: match },
+              )
             }
           }
           return current
@@ -303,6 +325,7 @@ export default function App() {
       }
       setView((current) =>
         current.kind === 'course' ||
+        current.kind === 'course-resources' ||
         current.kind === 'assignment' ||
         current.kind === 'calendar'
           ? { kind: 'courses' }
@@ -384,7 +407,7 @@ export default function App() {
       userNavigatedRef.current = true
       setDeletedNotice(null)
       setRestoredNotice(null)
-      if (view.kind === 'course') {
+      if (view.kind === 'course' || view.kind === 'course-resources') {
         restoreFocusCourseIdRef.current = view.course.id
       }
       writeDetailToUrl({})
@@ -428,6 +451,25 @@ export default function App() {
     restoreFocusCourseIdRef.current = course.id
     writeDetailToUrl({ courseId: course.id })
     setView({ kind: 'course', course })
+  }
+
+  function handleOpenCourseResources() {
+    if (view.kind !== 'course') {
+      return
+    }
+    userNavigatedRef.current = true
+    setDeletedNotice(null)
+    setRestoredNotice(null)
+    writeDetailToUrl({ courseId: view.course.id, resources: true })
+    setView({ kind: 'course-resources', course: view.course })
+  }
+
+  function handleCourseResourcesBack() {
+    if (view.kind !== 'course-resources') {
+      return
+    }
+    writeDetailToUrl({ courseId: view.course.id })
+    setView({ kind: 'course', course: view.course })
   }
 
   function handleSelectAssignment(assignmentId: string) {
@@ -489,8 +531,9 @@ export default function App() {
         : current,
     )
     setView((current) =>
-      current.kind === 'course' && current.course.id === course.id
-        ? { kind: 'course', course }
+      (current.kind === 'course' || current.kind === 'course-resources') &&
+      current.course.id === course.id
+        ? { ...current, course }
         : current,
     )
   }
@@ -623,6 +666,15 @@ export default function App() {
             onDeleted={handleCourseDeleted}
             onCourseUpdated={handleCourseUpdated}
             onSelectAssignment={handleSelectAssignment}
+            onOpenResources={handleOpenCourseResources}
+          />
+        )}
+
+        {view.kind === 'course-resources' && (
+          <CourseResourcesPage
+            key={view.course.id}
+            course={view.course}
+            onBack={handleCourseResourcesBack}
           />
         )}
 
