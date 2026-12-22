@@ -86,6 +86,7 @@ from backend.models import (
     CalendarWeekOut,
     Course,
     CourseOut,
+    CourseResourceWeekOut,
     DeleteAccountRequest,
     ForgotPasswordOut,
     ForgotPasswordRequest,
@@ -120,6 +121,8 @@ from backend.rate_limit import enforce_auth_rate_limit
 from backend.resources import (
     list_pending_resources,
     recheck_stale_assignment_resources,
+    recheck_stale_course_resources,
+    resources_for_course,
     set_pending_resource_status,
 )
 
@@ -919,6 +922,20 @@ def list_weeks(user: Annotated[User, Depends(get_current_user)], course_id: UUID
     if not get_owned_course(course_id, user.id):
         raise HTTPException(401, "Access denied to course")
     return get_weeks(course_id=course_id)
+
+
+@app.get(
+    "/courses/{course_id}/resources",
+    response_model=list[CourseResourceWeekOut],
+)
+def list_course_resources(
+    user: Annotated[User, Depends(get_current_user)],
+    course_id: UUID,
+    background_tasks: BackgroundTasks,
+):
+    get_owned_course(course_id, user.id)
+    background_tasks.add_task(recheck_stale_course_resources, course_id)
+    return resources_for_course(course_id)
 
 
 @app.post("/courses/{course_id}/weeks", status_code=201)

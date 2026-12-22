@@ -41,6 +41,17 @@ export type CalendarAssignment = Assignment & {
   resources?: AssignmentResource[]
 }
 
+export type CourseResourceAssignment = {
+  id: string
+  name: string
+  resources: AssignmentResource[]
+}
+
+export type CourseResourceWeek = {
+  week_number: number
+  assignments: CourseResourceAssignment[]
+}
+
 export type Submission = {
   id: string
   assignment_id: string
@@ -224,6 +235,33 @@ function isSubmission(value: unknown): value is Submission {
     typeof row.submission_time === 'string' &&
     contentOk &&
     (row.grade === null || typeof row.grade === 'number')
+  )
+}
+
+function isCourseResourceAssignment(
+  value: unknown,
+): value is CourseResourceAssignment {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const assignment = value as Record<string, unknown>
+  return (
+    typeof assignment.id === 'string' &&
+    typeof assignment.name === 'string' &&
+    Array.isArray(assignment.resources) &&
+    assignment.resources.every(isAssignmentResource)
+  )
+}
+
+function isCourseResourceWeek(value: unknown): value is CourseResourceWeek {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  const week = value as Record<string, unknown>
+  return (
+    typeof week.week_number === 'number' &&
+    Array.isArray(week.assignments) &&
+    week.assignments.every(isCourseResourceAssignment)
   )
 }
 
@@ -463,6 +501,24 @@ export async function fetchAssignments(weekId: string): Promise<Assignment[]> {
   }
 
   return data.filter(isAssignment)
+}
+
+export async function fetchCourseResources(
+  courseId: string,
+): Promise<CourseResourceWeek[]> {
+  const response = await apiFetch(
+    `${API_BASE}/courses/${encodeURIComponent(courseId)}/resources`,
+  )
+  if (!response.ok) {
+    throw new Error(`Failed to load course resources (${response.status})`)
+  }
+
+  const data: unknown = await response.json()
+  if (!Array.isArray(data) || !data.every(isCourseResourceWeek)) {
+    throw new Error('Failed to load course resources (unexpected response)')
+  }
+
+  return data
 }
 
 export async function fetchAssignment(

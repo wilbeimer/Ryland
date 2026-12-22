@@ -442,6 +442,17 @@ class AssignmentDetailOut(CalendarAssignmentOut):
     resources: list[AssignmentResourceOut] = Field(default_factory=list)
 
 
+class CourseResourceAssignmentOut(BaseModel):
+    id: UUID
+    name: str
+    resources: list[AssignmentResourceOut]
+
+
+class CourseResourceWeekOut(BaseModel):
+    week_number: int
+    assignments: list[CourseResourceAssignmentOut]
+
+
 class Resource(BaseModel):
     id: UUID
     title: str

@@ -17,6 +17,7 @@ type CoursePageProps = {
   onDeleted?: (courseId: string) => void
   onCourseUpdated?: (course: Course) => void
   onSelectAssignment?: (assignmentId: string) => void
+  onOpenResources?: () => void
 }
 
 type WeeksState =
@@ -29,6 +30,7 @@ export function CoursePage({
   onDeleted,
   onCourseUpdated,
   onSelectAssignment,
+  onOpenResources,
 }: CoursePageProps) {
   const [state, setState] = useState<WeeksState>({ status: 'loading' })
   const [retryToken, setRetryToken] = useState(0)
@@ -128,6 +130,16 @@ export function CoursePage({
         >
           {colorError}
         </p>
+      )}
+
+      {onOpenResources && (
+        <button
+          type="button"
+          className="course-page__resources"
+          onClick={onOpenResources}
+        >
+          Resources
+        </button>
       )}
 
       <button
