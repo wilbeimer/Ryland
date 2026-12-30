@@ -50,19 +50,21 @@ _WRITTEN_LINK = re.compile(
     rf"\b(?:[A-Za-z0-9-]+\.)+(?:{_BARE_TLDS})(?:/[^\s]+|\?[^\s]+)"
 )
 _FIND_RESOURCES_LIMIT = 10
-_PLAIN_TEXT_UNOBSERVABLE = re.compile(
-    r"(?i)\b("
-    r"fonts?|typefaces?|type\s*size|point\s*size|"
-    r"double[-\s]?spac(?:e|ed|ing)|single[-\s]?spac(?:e|ed|ing)|"
-    r"line[-\s]?spacing|font\s+and\s+spacing|spacing\s+used|"
-    r"page\s+margins?|margin\s+width|page\s+layout|letterhead|"
-    r"file\s+format|\.pdf|\.docx|times\s+new\s+roman"
-    r")\b"
-)
-_TEXT_RUBRIC_ERROR = (
-    "Text assignment rubric must include criteria a grader can score from "
-    "a plain-text answer: understanding, correctness, and completeness for "
-    "this assignment. Do not grade font, spacing, or other formatting."
+# Match rules about how the submission itself is formatted, not subject
+# matter such as CSS fonts, page layout, or file formats.
+_SUBMISSION_FORMATTING = re.compile(
+    r"(?i)("
+    r"double[-\s]?spac(?:e|ed|ing)|"
+    r"single[-\s]?spac(?:e|ed|ing)|"
+    r"\d+\s*pt\b|"
+    r"\d+[-\s]point\s+font|"
+    r"times\s+new\s+roman|"
+    r"font\s+and\s+spacing|"
+    r"spacing\s+used|"
+    r"font\s+used|"
+    r"specif(?:y|ies|ied)\s+(?:the\s+)?font|"
+    r"submission(?:'s)?\s+font"
+    r")"
 )
 _QUERY_STOPWORDS = frozenset(
     {
@@ -484,24 +486,32 @@ def _criterion_text(criterion: object) -> str:
 def _validate_text_rubric(rubric: object) -> str | None:
     """Return an error message when a text rubric cannot grade a plain-text answer."""
     if not isinstance(rubric, dict):
-        return _TEXT_RUBRIC_ERROR
+        return "Text assignment rubric must be an object with a criteria list."
     criteria = rubric.get("criteria")
     if not isinstance(criteria, list) or not criteria:
-        return _TEXT_RUBRIC_ERROR
-    for criterion in criteria:
+        return "Text assignment rubric field 'criteria' must be a non-empty list."
+    for index, criterion in enumerate(criteria, start=1):
         if not isinstance(criterion, dict):
-            return _TEXT_RUBRIC_ERROR
+            return (
+                f"Criterion #{index} must be an object with name, "
+                "description, and points."
+            )
         name = criterion.get("name")
         description = criterion.get("description")
         points = criterion.get("points")
+        label = name.strip() if isinstance(name, str) and name.strip() else f"#{index}"
         if not isinstance(name, str) or not name.strip():
-            return _TEXT_RUBRIC_ERROR
+            return f"Criterion '{label}' is missing field 'name'."
         if not isinstance(description, str) or not description.strip():
-            return _TEXT_RUBRIC_ERROR
+            return f"Criterion '{label}' is missing field 'description'."
         if not isinstance(points, (int, float)) or isinstance(points, bool):
-            return _TEXT_RUBRIC_ERROR
-        if _PLAIN_TEXT_UNOBSERVABLE.search(_criterion_text(criterion)):
-            return _TEXT_RUBRIC_ERROR
+            return f"Criterion '{label}' has invalid field 'points'."
+        match = _SUBMISSION_FORMATTING.search(_criterion_text(criterion))
+        if match:
+            return (
+                f"Criterion '{label}' mentions '{match.group(0)}', "
+                "which a plain-text answer can't show."
+            )
     return None
 
 

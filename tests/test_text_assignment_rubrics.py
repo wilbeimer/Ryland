@@ -154,8 +154,52 @@ def test_create_text_assignment_rejects_formatting_only_rubric(db):
     )
 
     assert is_error is True
-    assert "plain" in result["content"].lower()
+    assert "Formatting" in result["content"]
+    assert "font" in result["content"].lower()
     assert get_assignments(week_id) == []
+
+
+def test_create_text_assignment_accepts_css_and_file_format_topics(db):
+    week_id = _week()
+    rubric = {
+        "criteria": [
+            {
+                "name": "Layout",
+                "description": "Sets the page layout with CSS grid.",
+                "points": 4,
+            },
+            {
+                "name": "Fonts",
+                "description": "Chooses a readable font stack for body text.",
+                "points": 3,
+            },
+            {
+                "name": "File format",
+                "description": (
+                    "Explains why CSV is a better file format than JSON here, "
+                    "and when a PDF export is the wrong choice."
+                ),
+                "points": 3,
+            },
+        ]
+    }
+    result, is_error = create_assignment(
+        {
+            "week_id": str(week_id),
+            "assignment_type": "text",
+            "assignment_name": "CSS and data formats",
+            "assignment_description": (
+                "Explain CSS grid layout, font stacks, and CSV versus JSON."
+            ),
+            "rubric": rubric,
+        }
+    )
+
+    assert is_error is False
+    stored = get_assignments(week_id)
+    assert len(stored) == 1
+    assert stored[0]["id"] == result["assignment_id"]
+    assert stored[0]["rubric"] == rubric
 
 
 def test_create_text_assignment_rejects_empty_criteria(db):
@@ -171,6 +215,7 @@ def test_create_text_assignment_rejects_empty_criteria(db):
     )
 
     assert is_error is True
+    assert "criteria" in _result["content"]
     assert get_assignments(week_id) == []
 
 
