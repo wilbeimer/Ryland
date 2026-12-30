@@ -48,7 +48,7 @@ The course start date is set automatically from the generation day in the learne
 ## Writing assignments and quizzes
 
 - **Assignment description**: written to the student. State exactly what they need to do.
-- **Rubric**: written for the grader. Use a handful of criteria, each with a description of what full credit looks like and a point value. Every criterion should be something you can observe in a submission.
+- **Rubric**: written for the grader, specific to that assignment, and passed in the same `create_assignment` call. For a text assignment, use a handful of criteria that a later grader can score from the student's plain-text answer: understanding of the topic, correctness of the claims or work, and completeness against that assignment's goals. Each criterion needs a name, a description of what full credit looks like, and a point value. Every criterion must be something you can observe in a plain-text submission. Do not grade font, spacing, margins, page layout, file format, or any other presentation detail a textarea cannot carry.
 - **Due date**: ISO 8601 with a timezone offset, spaced at a pace the student can realistically keep.
 - **Multiple choice questions**: provide `options`, and make `correct_answer` match one option exactly.
 - **Short answer questions**: omit `options`, and make `correct_answer` the expected answer or the key points a correct response must include.

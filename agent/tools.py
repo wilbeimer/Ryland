@@ -50,6 +50,20 @@ _WRITTEN_LINK = re.compile(
     rf"\b(?:[A-Za-z0-9-]+\.)+(?:{_BARE_TLDS})(?:/[^\s]+|\?[^\s]+)"
 )
 _FIND_RESOURCES_LIMIT = 10
+_PLAIN_TEXT_UNOBSERVABLE = re.compile(
+    r"(?i)\b("
+    r"fonts?|typefaces?|type\s*size|point\s*size|"
+    r"double[-\s]?spac(?:e|ed|ing)|single[-\s]?spac(?:e|ed|ing)|"
+    r"line[-\s]?spacing|font\s+and\s+spacing|spacing\s+used|"
+    r"page\s+margins?|margin\s+width|page\s+layout|letterhead|"
+    r"file\s+format|\.pdf|\.docx|times\s+new\s+roman"
+    r")\b"
+)
+_TEXT_RUBRIC_ERROR = (
+    "Text assignment rubric must include criteria a grader can score from "
+    "a plain-text answer: understanding, correctness, and completeness for "
+    "this assignment. Do not grade font, spacing, or other formatting."
+)
 _QUERY_STOPWORDS = frozenset(
     {
         "a",
@@ -175,7 +189,14 @@ TOOLS = [
                 },
                 "rubric": {
                     "type": "object",
-                    "description": "The grading rubric used to evaluate submissions",
+                    "description": (
+                        "The grading rubric stored with this assignment. "
+                        "For a text assignment, criteria must be scorable from "
+                        "a plain-text answer: understanding, correctness, and "
+                        "completeness for that assignment's goals. Do not "
+                        "include font, spacing, or other formatting a textarea "
+                        "cannot show."
+                    ),
                     "properties": {
                         "criteria": {
                             "type": "array",
@@ -453,6 +474,37 @@ def create_week(tool_input) -> tuple[dict[str, str], bool]:
         return {"content": f"Missing required fields {e}"}, True
 
 
+def _criterion_text(criterion: object) -> str:
+    if not isinstance(criterion, dict):
+        return ""
+    parts = [criterion.get("name"), criterion.get("description")]
+    return " ".join(part for part in parts if isinstance(part, str))
+
+
+def _validate_text_rubric(rubric: object) -> str | None:
+    """Return an error message when a text rubric cannot grade a plain-text answer."""
+    if not isinstance(rubric, dict):
+        return _TEXT_RUBRIC_ERROR
+    criteria = rubric.get("criteria")
+    if not isinstance(criteria, list) or not criteria:
+        return _TEXT_RUBRIC_ERROR
+    for criterion in criteria:
+        if not isinstance(criterion, dict):
+            return _TEXT_RUBRIC_ERROR
+        name = criterion.get("name")
+        description = criterion.get("description")
+        points = criterion.get("points")
+        if not isinstance(name, str) or not name.strip():
+            return _TEXT_RUBRIC_ERROR
+        if not isinstance(description, str) or not description.strip():
+            return _TEXT_RUBRIC_ERROR
+        if not isinstance(points, (int, float)) or isinstance(points, bool):
+            return _TEXT_RUBRIC_ERROR
+        if _PLAIN_TEXT_UNOBSERVABLE.search(_criterion_text(criterion)):
+            return _TEXT_RUBRIC_ERROR
+    return None
+
+
 def create_assignment(
     tool_input,
     *,
@@ -468,6 +520,10 @@ def create_assignment(
         if schedule is None:
             return {"content": "Week not found"}, True
         assignment_type = AssignmentType(tool_input["assignment_type"])
+        if assignment_type is AssignmentType.TEXT:
+            rubric_error = _validate_text_rubric(tool_input["rubric"])
+            if rubric_error is not None:
+                return {"content": rubric_error}, True
         provided = None
         raw_due = tool_input.get("due_date")
         if raw_due:
