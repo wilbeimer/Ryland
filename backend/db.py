@@ -68,6 +68,21 @@ def _parse_stored_datetime(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _parse_stored_rubric(value: object) -> dict:
+    """Return a rubric object. Missing or unreadable values become {}."""
+    if isinstance(value, dict):
+        return value
+    if value is None:
+        return {}
+    if not isinstance(value, str) or not value.strip():
+        return {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _backfill_course_start_dates(conn: sqlite3.Connection) -> None:
     """Set start_date from earliest due date minus that week's offset.
 
@@ -1155,7 +1170,7 @@ def get_assignments(week_id: UUID) -> list[dict]:
         result = []
         for row in rows:
             item = dict(row)
-            item["rubric"] = json.loads(item["rubric"])
+            item["rubric"] = _parse_stored_rubric(item["rubric"])
             result.append(item)
         return result
 
@@ -1254,7 +1269,7 @@ def get_calendar_weeks(user_id: UUID, *, tz: tzinfo = UTC) -> list[dict]:
                     "type": row["type"],
                     "name": row["name"],
                     "description": row["description"],
-                    "rubric": json.loads(row["rubric"]),
+                    "rubric": _parse_stored_rubric(row["rubric"]),
                     "due_date": row["due_date"],
                     "course_id": row["course_id"],
                     "course_name": row["course_name"],
@@ -1478,7 +1493,7 @@ def get_assignment_detail(assignment_id: UUID, user_id: UUID) -> dict:
         if row is None:
             raise HTTPException(404, "Assignment not found")
         item = dict(row)
-        item["rubric"] = json.loads(item["rubric"])
+        item["rubric"] = _parse_stored_rubric(item["rubric"])
     from backend.resources import resources_for_assignment
 
     item["resources"] = resources_for_assignment(assignment_id)
